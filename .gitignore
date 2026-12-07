@@ -9,3 +9,5 @@ __pycache__/
 .ruff_cache/
 data/
 .DS_Store
+node_modules/
+.next/
