@@ -1,232 +1,66 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
-import time
-from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
 
-import httpx
-from dotenv import load_dotenv
-from telegram import Message, Update
-from telegram.constants import ChatAction, ParseMode
-from telegram.error import BadRequest, RetryAfter
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram import Update
+from telegram.constants import ParseMode
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    MessageReactionHandler,
+    filters,
+)
 
-load_dotenv()
+from configs import (
+    MAX_IMAGE_BYTES,
+    MAX_VIDEO_BYTES,
+    MAX_VIDEO_SECONDS,
+    MAX_VOICE_BYTES,
+    MAX_VOICE_SECONDS,
+    load_config,
+)
+from jobs import (
+    close_redis,
+    connect,
+    ping_redis,
+)
+from tools.reminders import configure_reminders
+from telegram_helpers import (
+    added_emojis,
+    allow_user,
+    compose_text,
+    configure_allowlist,
+    configure_recent,
+    configure_voice,
+    decode_text_file,
+    deny_user,
+    file_prompt,
+    is_allowed,
+    is_owner,
+    list_users,
+    media_kind,
+    recall,
+    too_large_text,
+    upload_kind,
+    upload_limit,
+)
+
+from telegram_helpers.allowlist import require_allowed, require_owner
+from telegram_helpers.media import answer_image, answer_pdf, answer_speech, answer_video
+from telegram_helpers.reminders import reminder_loop
+from telegram_helpers.replies import stream_reply
+from telegram_helpers.uploads import download_telegram_file
 
 logger = logging.getLogger(__name__)
 
-TELEGRAM_MAX_MESSAGE = 4096
-EDIT_MIN_INTERVAL_SEC = 0.45
-PLACEHOLDER = "…"
-
-# Runtime state filled by main()
 CONFIG: dict[str, Any] = {}
-OWNER_IDS: set[int] = set()
-ALLOWED_USERS: set[int] = set()
-ALLOWLIST_PATH: Path | None = None
-HTTP: httpx.AsyncClient | None = None
-BUSY_CHATS: set[int] = set()
 
-
-class LlamaCppError(RuntimeError):
-    pass
-
-
-def split_ids(raw: str) -> set[int]:
-    ids: set[int] = set()
-    for part in raw.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        ids.add(int(part))
-    return ids
-
-
-def load_config() -> dict[str, Any]:
-    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-    if not token:
-        raise SystemExit(
-            "TELEGRAM_BOT_TOKEN is required. Copy .env.example to .env and fill it in."
-        )
-
-    owners = split_ids(os.getenv("OWNER_TELEGRAM_IDS", ""))
-    if not owners:
-        raise SystemExit(
-            "OWNER_TELEGRAM_IDS is required (comma-separated Telegram user IDs). "
-            "Only owners can /allow and /deny users."
-        )
-
-    data_dir = Path(os.getenv("DATA_DIR", "./data")).expanduser().resolve()
-    data_dir.mkdir(parents=True, exist_ok=True)
-
-    return {
-        "telegram_bot_token": token,
-        "owner_ids": owners,
-        "llama_cpp_base_url": os.getenv("LLAMA_CPP_BASE_URL", "http://127.0.0.1:8080").rstrip(
-            "/"
-        ),
-        "llama_cpp_model": os.getenv("LLAMA_CPP_MODEL", "").strip(),
-        "system_prompt": os.getenv(
-            "SYSTEM_PROMPT",
-            "You are a helpful assistant running locally via llama.cpp.",
-        ).strip(),
-        "temperature": float(os.getenv("LLAMA_CPP_TEMPERATURE", "0.7")),
-        "max_tokens": int(os.getenv("LLAMA_CPP_MAX_TOKENS", "2048")),
-        "data_dir": data_dir,
-        "allowlist_path": data_dir / "allowed_users.json",
-    }
-
-
-def load_allowlist(path: Path) -> set[int]:
-    if not path.exists():
-        save_allowlist(path, set())
-        return set()
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    return {int(x) for x in raw.get("allowed_user_ids", [])}
-
-
-def save_allowlist(path: Path, users: set[int]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"allowed_user_ids": sorted(users)}
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-
-
-def is_owner(user_id: int) -> bool:
-    return user_id in OWNER_IDS
-
-
-def is_allowed(user_id: int) -> bool:
-    return user_id in OWNER_IDS or user_id in ALLOWED_USERS
-
-
-def allow_user(user_id: int) -> bool:
-    global ALLOWED_USERS
-    if user_id in OWNER_IDS or user_id in ALLOWED_USERS:
-        return False
-    ALLOWED_USERS = set(ALLOWED_USERS)
-    ALLOWED_USERS.add(user_id)
-    assert ALLOWLIST_PATH is not None
-    save_allowlist(ALLOWLIST_PATH, ALLOWED_USERS)
-    return True
-
-
-def deny_user(user_id: int) -> bool:
-    global ALLOWED_USERS
-    if user_id in OWNER_IDS or user_id not in ALLOWED_USERS:
-        return False
-    ALLOWED_USERS = set(ALLOWED_USERS)
-    ALLOWED_USERS.discard(user_id)
-    assert ALLOWLIST_PATH is not None
-    save_allowlist(ALLOWLIST_PATH, ALLOWED_USERS)
-    return True
-
-
-def list_users() -> dict[str, list[int]]:
-    return {
-        "owners": sorted(OWNER_IDS),
-        "allowed": sorted(ALLOWED_USERS),
-    }
-
-
-def truncate(text: str, limit: int = TELEGRAM_MAX_MESSAGE) -> str:
-    if len(text) <= limit:
-        return text
-    return text[: limit - 1] + "…"
-
-
-async def stream_chat(user_text: str) -> AsyncIterator[str]:
-    """Yield text deltas for a single-turn (stateless) llama.cpp completion."""
-    assert HTTP is not None
-    messages = [
-        {"role": "system", "content": CONFIG["system_prompt"]},
-        {"role": "user", "content": user_text},
-    ]
-    payload: dict[str, Any] = {
-        "messages": messages,
-        "stream": True,
-        "temperature": CONFIG["temperature"],
-        "max_tokens": CONFIG["max_tokens"],
-    }
-    if CONFIG["llama_cpp_model"]:
-        payload["model"] = CONFIG["llama_cpp_model"]
-
-    try:
-        async with HTTP.stream(
-            "POST",
-            "/v1/chat/completions",
-            json=payload,
-            headers={"Accept": "text/event-stream"},
-        ) as response:
-            if response.status_code >= 400:
-                body = (await response.aread()).decode("utf-8", errors="replace")
-                raise LlamaCppError(
-                    f"llama.cpp returned HTTP {response.status_code}: {body[:500]}"
-                )
-            async for line in response.aiter_lines():
-                if not line or not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if not data:
-                    continue
-                if data == "[DONE]":
-                    break
-                try:
-                    chunk = json.loads(data)
-                except json.JSONDecodeError:
-                    continue
-                choices = chunk.get("choices") or []
-                if not choices:
-                    continue
-                delta = choices[0].get("delta") or {}
-                text = delta.get("content")
-                if text:
-                    yield text
-    except httpx.RequestError as exc:
-        raise LlamaCppError(
-            f"Cannot reach llama.cpp at {CONFIG['llama_cpp_base_url']}: {exc}"
-        ) from exc
-
-
-async def require_allowed(update: Update) -> bool:
-    user = update.effective_user
-    if user is None:
-        return False
-    if is_allowed(user.id):
-        return True
-    if update.message:
-        await update.message.reply_text(
-            "You are not allowed to use this bot. Ask the owner to /allow your Telegram user id.\n"
-            f"Your id: `{user.id}`",
-            parse_mode=ParseMode.MARKDOWN,
-        )
-    return False
-
-
-async def require_owner(update: Update) -> bool:
-    user = update.effective_user
-    if user is None:
-        return False
-    if is_owner(user.id):
-        return True
-    if update.message:
-        await update.message.reply_text("Only the bot owner can run this command.")
-    return False
-
-
-async def safe_edit(message: Message, text: str) -> None:
-    try:
-        await message.edit_text(truncate(text))
-    except RetryAfter as exc:
-        await asyncio.sleep(exc.retry_after)
-        await message.edit_text(truncate(text))
-    except BadRequest as exc:
-        if "not modified" not in str(exc).lower():
-            logger.warning("edit_text failed: %s", exc)
+_REMINDER_TASK: asyncio.Task[None] | None = None
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -246,12 +80,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     role = "owner" if is_owner(user.id) else "allowed user"
     await update.message.reply_text(
         f"Hi {user.first_name}. You are an {role}.\n\n"
-        "Send any text and I will call your local llama.cpp model.\n"
-        "Each message is independent (no chat memory).\n"
-        "Replies stream into a single message.\n\n"
+        "Send text, a photo, a video, a PDF, an audio file, or a voice note.\n"
+        "Reply to a message to talk about it, or react with an emoji.\n"
+        "The assistant can remember facts, search the web, and calculate.\n"
+        "This chat remembers the recent conversation. Facts that should last are saved in memory.\n"
+        "I react to your message, then send the full answer.\n\n"
         "Commands: /help /users /allow /deny"
     )
-
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     del context
@@ -260,14 +95,18 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     assert update.message is not None
     await update.message.reply_text(
         "*Usage*\n"
-        "• Send any text → streamed reply from llama.cpp (stateless)\n"
+        "• Send any text → the local model, with this chat's recent conversation, memory, and search\n"
+        "• Send a photo, video, PDF, audio file, or text file. A caption is the question\n"
+        "• Reply to a message, or react with an emoji, to talk about that message\n"
+        "• Send a voice note → it is transcribed, then answered\n"
+        "• Ask to be reminded → this chat gets a message at that time\n"
+        "• Send a link, or ask it to read a page → Firecrawl\n"
         "• /users — show owners and allowed users\n\n"
         "*Owner only*\n"
         "• `/allow <telegram_user_id>`\n"
         "• `/deny <telegram_user_id>`",
         parse_mode=ParseMode.MARKDOWN,
     )
-
 
 async def users_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     del context
@@ -281,7 +120,6 @@ async def users_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"Owners: `{owners}`\nAllowed: `{allowed}`",
         parse_mode=ParseMode.MARKDOWN,
     )
-
 
 async def allow_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_owner(update):
@@ -302,7 +140,6 @@ async def allow_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"`{user_id}` is already allowed (or is an owner).",
             parse_mode=ParseMode.MARKDOWN,
         )
-
 
 async def deny_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_owner(update):
@@ -329,81 +166,304 @@ async def deny_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             parse_mode=ParseMode.MARKDOWN,
         )
 
-
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_allowed(update):
         return
-    if update.message is None or update.effective_chat is None:
+    message = update.effective_message
+    if message is None:
         return
-
-    chat_id = update.effective_chat.id
-    user_text = (update.message.text or "").strip()
+    user_text = (message.text or "").strip()
     if not user_text:
         return
+    await stream_reply(update, context, compose_text(message, user_text))
 
-    if chat_id in BUSY_CHATS:
-        await update.message.reply_text(
-            "Still generating the previous reply. Try again in a moment."
-        )
+async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_allowed(update):
+        return
+    message = update.message
+    if message is None or not message.photo:
+        return
+    photo = message.photo[-1]
+    if photo.file_size is not None and photo.file_size > MAX_IMAGE_BYTES:
+        await message.reply_text("That image is too large. The limit is 8 MB.")
+        return
+    try:
+        data = await download_telegram_file(context, photo.file_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("telegram photo download failed")
+        await message.reply_text(f"Could not download that image:\n{exc}")
+        return
+    await answer_image(update, context, data, message.caption or "")
+
+async def on_document(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_allowed(update):
+        return
+    message = update.message
+    if message is None or message.document is None:
         return
 
-    BUSY_CHATS.add(chat_id)
-    status = await update.message.reply_text(PLACEHOLDER)
-    buffer = ""
-    last_edit = 0.0
-    last_sent = PLACEHOLDER
+    document = message.document
+    filename = document.file_name or "upload.txt"
+    kind = upload_kind(filename, document.mime_type)
+    if not kind:
+        await message.reply_text(
+            "Send a photo, a video, a PDF, an audio file, "
+            "or a text file (code, markdown, json, csv, and similar)."
+        )
+        return
+    limit = upload_limit(kind)
+    if document.file_size is not None and document.file_size > limit:
+        await message.reply_text(too_large_text(kind, filename))
+        return
 
     try:
-        await context.bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
-        async for delta in stream_chat(user_text):
-            buffer += delta
-            now = time.monotonic()
-            if now - last_edit >= EDIT_MIN_INTERVAL_SEC and buffer != last_sent:
-                await safe_edit(status, buffer)
-                last_sent = buffer
-                last_edit = now
-
-        final = buffer.strip() or "(empty reply from model)"
-        if final != last_sent:
-            await safe_edit(status, final)
-    except LlamaCppError as exc:
-        logger.exception("llama.cpp error")
-        await safe_edit(status, f"llama.cpp error:\n{exc}")
+        data = await download_telegram_file(context, document.file_id)
     except Exception as exc:  # noqa: BLE001
-        logger.exception("unexpected error while streaming")
-        await safe_edit(status, f"Bot error:\n{exc}")
-    finally:
-        BUSY_CHATS.discard(chat_id)
+        logger.exception("telegram file download failed")
+        await message.reply_text(f"Could not download that file:\n{exc}")
+        return
+    if len(data) > limit:
+        await message.reply_text(too_large_text(kind, filename))
+        return
 
+    caption = message.caption or ""
+    if kind == "pdf":
+        await answer_pdf(update, context, data, filename, caption)
+        return
+    if kind == "image":
+        await answer_image(update, context, data, caption)
+        return
+    if kind == "video":
+        await answer_video(update, context, data, document.mime_type or "video/mp4", caption)
+        return
+    if kind == "audio":
+        await answer_speech(update, context, data, "an audio file", caption)
+        return
+
+    try:
+        body = decode_text_file(data)
+    except ValueError as exc:
+        await message.reply_text(str(exc))
+        return
+    if not body.strip():
+        await message.reply_text("That file is empty.")
+        return
+    prompt = compose_text(message, file_prompt(filename, body, caption.strip()))
+    await stream_reply(update, context, prompt)
+
+async def on_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_allowed(update):
+        return
+    message = update.message
+    if message is None or message.voice is None:
+        return
+    voice = message.voice
+    if voice.duration > MAX_VOICE_SECONDS:
+        await message.reply_text("Voice notes longer than 3 minutes are not accepted.")
+        return
+    if voice.file_size is not None and voice.file_size > MAX_VOICE_BYTES:
+        await message.reply_text("That voice note is too large.")
+        return
+    try:
+        data = await download_telegram_file(context, voice.file_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("telegram voice download failed")
+        await message.reply_text(f"Could not download that voice note:\n{exc}")
+        return
+    await answer_speech(update, context, data, "a voice note", message.caption or "")
+
+async def on_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_allowed(update):
+        return
+    message = update.message
+    if message is None or message.audio is None:
+        return
+    audio = message.audio
+    if audio.duration is not None and audio.duration > MAX_VOICE_SECONDS:
+        await message.reply_text("Audio longer than 3 minutes is not accepted.")
+        return
+    if audio.file_size is not None and audio.file_size > MAX_VOICE_BYTES:
+        await message.reply_text("That audio file is too large.")
+        return
+    try:
+        data = await download_telegram_file(context, audio.file_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("telegram audio download failed")
+        await message.reply_text(f"Could not download that audio:\n{exc}")
+        return
+    await answer_speech(update, context, data, "an audio file", message.caption or "")
+
+async def on_video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_allowed(update):
+        return
+    message = update.message
+    if message is None:
+        return
+    media = message.video or message.video_note or message.animation
+    if media is None:
+        return
+    duration = getattr(media, "duration", None)
+    if duration is not None and duration > MAX_VIDEO_SECONDS:
+        await message.reply_text("Videos longer than 60 seconds are not accepted.")
+        return
+    file_size = getattr(media, "file_size", None)
+    if file_size is not None and file_size > MAX_VIDEO_BYTES:
+        await message.reply_text("That video is too large. The limit is 20 MB.")
+        return
+    try:
+        data = await download_telegram_file(context, media.file_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("telegram video download failed")
+        await message.reply_text(f"Could not download that video:\n{exc}")
+        return
+    mime = getattr(media, "mime_type", None) or "video/mp4"
+    await answer_video(update, context, data, mime, message.caption or "")
+
+async def on_sticker(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_allowed(update):
+        return
+    message = update.message
+    if message is None or message.sticker is None:
+        return
+    sticker = message.sticker
+    if sticker.is_animated or sticker.is_video:
+        await message.reply_text("I can read a still sticker. Animated and video stickers are not.")
+        return
+    try:
+        data = await download_telegram_file(context, sticker.file_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("telegram sticker download failed")
+        await message.reply_text(f"Could not download that sticker:\n{exc}")
+        return
+    await answer_image(update, context, data, message.caption or "What is this sticker?")
+
+async def on_place(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_allowed(update):
+        return
+    message = update.message
+    if message is None:
+        return
+    if message.venue is not None and message.venue.location is not None:
+        venue = message.venue
+        location = venue.location
+        body = f"The user shared a place: {venue.title}"
+        if venue.address:
+            body += f", {venue.address}"
+        body += f" ({location.latitude:.5f}, {location.longitude:.5f})."
+    elif message.location is not None:
+        location = message.location
+        body = (
+            "The user shared a location: "
+            f"{location.latitude:.5f}, {location.longitude:.5f}."
+        )
+    else:
+        return
+    await stream_reply(update, context, compose_text(message, body))
+
+async def on_contact(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_allowed(update):
+        return
+    message = update.message
+    if message is None or message.contact is None:
+        return
+    contact = message.contact
+    name = " ".join(part for part in (contact.first_name, contact.last_name) if part)
+    body = f"The user shared a contact: {name or 'unknown'}, phone {contact.phone_number}."
+    await stream_reply(update, context, compose_text(message, body))
+
+async def on_edited(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_allowed(update):
+        return
+    message = update.edited_message
+    if message is None:
+        return
+    if message.text:
+        body = message.text
+    elif message.caption or media_kind(message):
+        kind = media_kind(message) or "message"
+        body = f"[{kind}] {message.caption or ''}".strip()
+    else:
+        await message.reply_text("I saw the edit, but there is no text to read.")
+        return
+    await stream_reply(update, context, compose_text(message, body, edited=True))
+
+async def on_reaction(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await require_allowed(update):
+        return
+    reaction = update.message_reaction
+    if reaction is None:
+        return
+    added = added_emojis(reaction.old_reaction, reaction.new_reaction)
+    if not added:
+        return
+    chat_id = reaction.chat.id
+    remembered = recall(chat_id, reaction.message_id)
+    if remembered is None:
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text="I saw that reaction, but that message is no longer in this session.",
+            reply_to_message_id=reaction.message_id,
+        )
+        return
+    emoji = ", ".join(added)
+    await stream_reply(
+        update,
+        context,
+        (
+            f"The user reacted with {emoji} to this message:\n"
+            f"---\n{remembered}\n---"
+        ),
+        reply_to_message_id=reaction.message_id,
+    )
+
+async def on_unsupported(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    del context
+    if not await require_allowed(update):
+        return
+    message = update.effective_message
+    if message is None:
+        return
+    await message.reply_text("I can't read that kind of message.")
+
+async def post_init(application: Application) -> None:
+    global _REMINDER_TASK
+    await connect(CONFIG["redis_url"])
+    _REMINDER_TASK = asyncio.create_task(reminder_loop(application))
 
 async def on_shutdown(application: Application) -> None:
     del application
-    global HTTP
-    if HTTP is not None:
-        await HTTP.aclose()
-        HTTP = None
-
+    global _REMINDER_TASK
+    task = _REMINDER_TASK
+    _REMINDER_TASK = None
+    if task is not None:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    await close_redis()
 
 def main() -> None:
-    global CONFIG, OWNER_IDS, ALLOWED_USERS, ALLOWLIST_PATH, HTTP
+    global CONFIG
 
     logging.basicConfig(
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         level=logging.INFO,
     )
+    os.environ.setdefault("LANGSMITH_TRACING", "false")
+    os.environ.setdefault("LANGCHAIN_TRACING_V2", "false")
 
     CONFIG = load_config()
-    OWNER_IDS = set(CONFIG["owner_ids"])
-    ALLOWLIST_PATH = CONFIG["allowlist_path"]
-    ALLOWED_USERS = load_allowlist(ALLOWLIST_PATH)
-    HTTP = httpx.AsyncClient(
-        base_url=CONFIG["llama_cpp_base_url"],
-        timeout=httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0),
-    )
+    configure_reminders(CONFIG["data_dir"])
+    configure_recent(CONFIG["data_dir"])
+    configure_voice(CONFIG["whisper_model"])
+    ping_redis(CONFIG["redis_url"])
+    configure_allowlist(set(CONFIG["owner_ids"]), CONFIG["allowlist_path"])
 
     app = (
         Application.builder()
         .token(CONFIG["telegram_bot_token"])
+        .post_init(post_init)
         .post_shutdown(on_shutdown)
         .build()
     )
@@ -412,14 +472,42 @@ def main() -> None:
     app.add_handler(CommandHandler("users", users_cmd))
     app.add_handler(CommandHandler("allow", allow_cmd))
     app.add_handler(CommandHandler("deny", deny_cmd))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
-
-    logger.info(
-        "Starting bot → llama.cpp at %s (stateless streaming, function-based)",
-        CONFIG["llama_cpp_base_url"],
+    app.add_handler(MessageHandler(filters.UpdateType.EDITED_MESSAGE, on_edited))
+    app.add_handler(MessageHandler(filters.PHOTO, on_photo))
+    app.add_handler(MessageHandler(filters.Document.ALL, on_document))
+    app.add_handler(MessageHandler(filters.VOICE, on_voice))
+    app.add_handler(MessageHandler(filters.AUDIO, on_audio))
+    app.add_handler(
+        MessageHandler(filters.VIDEO | filters.VIDEO_NOTE | filters.ANIMATION, on_video)
     )
-    app.run_polling(allowed_updates=["message"])
+    app.add_handler(MessageHandler(filters.Sticker.ALL, on_sticker))
+    app.add_handler(MessageHandler(filters.LOCATION | filters.VENUE, on_place))
+    app.add_handler(MessageHandler(filters.CONTACT, on_contact))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    app.add_handler(
+        MessageHandler(
+            filters.UpdateType.MESSAGE
+            & ~filters.COMMAND
+            & ~filters.StatusUpdate.ALL
+            & ~filters.TEXT
+            & ~filters.PHOTO
+            & ~filters.Document.ALL
+            & ~filters.VOICE
+            & ~filters.AUDIO
+            & ~filters.VIDEO
+            & ~filters.VIDEO_NOTE
+            & ~filters.ANIMATION
+            & ~filters.Sticker.ALL
+            & ~filters.LOCATION
+            & ~filters.VENUE
+            & ~filters.CONTACT,
+            on_unsupported,
+        )
+    )
+    app.add_handler(MessageReactionHandler(on_reaction))
 
+    logger.info("Starting bot. Model runs are queued for the worker.")
+    app.run_polling(allowed_updates=["message", "edited_message", "message_reaction"])
 
 if __name__ == "__main__":
     main()

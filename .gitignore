@@ -1,4 +1,17 @@
 .env
+.env.*
+!.env.example
+.cursor/
+.vscode/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.log
+*.pem
+*.key
 .venv/
 venv/
 __pycache__/
@@ -8,6 +21,7 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 data/
+/logs/
 .DS_Store
 node_modules/
 .next/
