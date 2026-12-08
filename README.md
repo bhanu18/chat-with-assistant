@@ -6,12 +6,12 @@ A private Personal assistant powered by a local model in an OpenAI-compatible se
 Telegram -> main.py -> Redis -> workers.queue -> local model + tools
 ```
 
-The Telegram process handles messages and reminder delivery. A separate worker runs the Deep Agents agent and its tools on the host. Redis carries requests and answers. Replies show a loading indicator followed by the full answer; tokens are not streamed.
+The Telegram process handles messages and reminder delivery. A separate worker container runs the Deep Agents agent and its tools. Redis carries requests and answers. Replies show a loading indicator followed by the full answer; tokens are not streamed.
 
 ## Requirements
 
-- Python 3.13.
-- Docker with Docker Compose for Redis.
+- Python 3.13 for optional host development; the Docker image includes Python.
+- Docker with Docker Compose for the bot, worker, and Redis.
 - A Telegram bot token and your numeric Telegram user ID.
 - A running OpenAI-compatible server with a loaded model that supports tool calls. Image and video inputs require corresponding model/server support.
 - Optional: Docker Desktop's MCP gateway with Firecrawl enabled for page reading and crawling.
@@ -21,9 +21,6 @@ The Telegram process handles messages and reminder delivery. A separate worker r
 Run from the project directory in PowerShell:
 
 ```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
@@ -41,37 +38,38 @@ Fill in `.env` with your own values. Keep it local; `.env.example` is the sharea
 
 The `LLAMA_CPP_*` variables configure the model server connection. The client adds `/v1` to the server URL when needed and uses `/v1/chat/completions`. The worker checks available models at startup. `SYSTEM_PROMPT` can supply an inline prompt when `SYSTEM_PROMPT_FILE` is unset.
 
-For an initial setup without Firecrawl, add this to `.env`:
+Firecrawl is optional and disabled by default in Compose. See the Docker gateway setup below to enable it.
 
-```env
-FIRECRAWL_MCP=0
-```
+## Run with Docker
 
-To enable Firecrawl, configure its server and API key in Docker Desktop's MCP tooling, check that `docker mcp server list` includes `firecrawl`, and set `FIRECRAWL_MCP=1`. The API key stays in Docker's secret store. Firecrawl is enabled by default; the worker exits if its configured gateway is unavailable.
+Set `DOCKER_MODEL_BASE_URL` in `.env` to the model server address reachable from Docker, for example `http://host.docker.internal:1234`. Use the actual server port. The server must listen on an interface reachable from containers; `127.0.0.1` inside a container refers to that container.
 
-## Run
-
-Start Redis:
+Stop any host instances of `python main.py` and `python -m workers.queue` before starting the containers. Run exactly one bot and one worker against the shared data.
 
 ```powershell
-docker compose up -d
+docker compose up -d --build
+docker compose ps
+docker compose logs -f bot worker
 ```
 
-Start one worker in a terminal with the virtual environment activated:
+Compose starts Redis first and waits for its health check. The bot and worker share the host `data/` directory (or `DATA_DIR`) and top-level `logs/`. Whisper downloads are cached under the data directory. Secrets come from `.env` at runtime and are excluded from the image. The model server runs separately on the host.
+
+Send `/start` to the bot, then a short message. After code or skill changes, rerun `docker compose up -d --build`. Stop all services with `docker compose stop`. Data remains on disk; overdue reminders are sent when the bot starts again.
+
+### Firecrawl in Docker
+
+The container does not run the host's `docker mcp` command. Set `DOCKER_FIRECRAWL_MCP=1` and `FIRECRAWL_MCP_URL` to an accessible streamable HTTP MCP gateway endpoint to enable Firecrawl. The Compose default is off. The host-only setup can still use the stdio gateway with `FIRECRAWL_MCP=1` and no URL.
+
+### Optional host development
 
 ```powershell
-python -m workers.queue
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+docker compose up -d redis
 ```
 
-Start the Telegram process in a second terminal, also with the virtual environment activated:
-
-```powershell
-python main.py
-```
-
-Keep both terminals in the project directory so they use the same `.env` and data directory. Keep the model server running. Send `/start` to the bot, then a short message to check the full path. Restart the worker after changing agent code, configuration, or shipped skills.
-
-To stop, press Ctrl+C in each Python terminal and run `docker compose stop`. Restarting preserves conversation history and memory. Reminders require the Telegram process to be running; overdue reminders are delivered after it starts again.
+With container bot and worker stopped, run `python -m workers.queue` and `python main.py` in separate activated terminals. Host processes use `LLAMA_CPP_BASE_URL` and `REDIS_URL` from `.env`.
 
 ## Messages and commands
 

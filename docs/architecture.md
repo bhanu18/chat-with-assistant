@@ -10,7 +10,7 @@ The application is a private Telegram assistant. The Telegram process handles me
 flowchart TB
     U["User in Telegram"] <-->|Messages and replies| TG["Telegram Bot API"]
     subgraph Host["Local host"]
-        subgraph Bot["Telegram process - main.py"]
+        subgraph Bot["Bot container - main.py"]
             H["Handlers and access checks"]
             P["Input preparation - telegram_helpers<br/>Text, media, PDFs, voice transcription"]
             UI["Spinner and result polling"]
@@ -18,7 +18,7 @@ flowchart TB
             H --> P --> UI
         end
         Q[("Redis in Docker<br/>FIFO run queue and run status")]
-        subgraph Worker["Worker process - workers/queue.py"]
+        subgraph Worker["Worker container - workers/queue.py"]
             W["Claim queued run"]
             A["Deep Agents / LangGraph<br/>agents/agent.py"]
             C["ChatOpenAI adapter<br/>agents/orchestration.py"]
@@ -59,7 +59,7 @@ flowchart TB
     GW <--> FC["Firecrawl service"]
 ```
 
-- Run Redis, `python -m workers.queue`, and `python main.py`, with the model server available separately. The worker validates the configured model at startup.
+- Run `docker compose up -d --build` for Redis, the worker, and the bot, with the model server available separately. The worker validates the configured model at startup.
 - The single worker processes one run at a time. `BUSY_CHATS` prevents a second generation in the same chat.
 - Conversation history is keyed by Telegram chat ID. Private personal memory is keyed by sender user ID; non-private chats use generic memory and cannot write personal facts.
 - The agent reloads durable facts at each turn, adds profile and timezone context, removes older image/video payloads, and summarizes long conversations. Skills are read when needed.

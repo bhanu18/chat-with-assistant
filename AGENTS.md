@@ -14,7 +14,7 @@ chat-with-agent/
   model/               # shared dataclasses: ChatContext and Turn
   workers/queue.py     # takes a run id from Redis and asks the model
   jobs/                # Redis job submission, status, cancellation, and result polling
-  docker/redis/        # Redis image for the run queue. docker compose up -d
+  docker/              # app and Redis images; docker compose up -d --build
   configs/             # env loading and limits. load_config() is what main calls
   tools/               # every tool the bot gives the model
   logger/tool_log.py   # log_call wrapper and the tool_calls.jsonl writer. Not a tool.
@@ -39,7 +39,7 @@ The bot's tools live in `tools/`. The worker calls `load_tools` and passes that 
 
 The core prompt lives only in this project, in `instruction.md`. Detailed procedures live under `skills/` (`memory-management`, `reminders`, `interaction-handling`, `tools-usage`). `SkillsMiddleware` lists each skill's name and description on every turn. The model reads that skill's `SKILL.md` with `read_file` when the description matches. Do not paste those procedures back into `instruction.md`. The MCP project is tools only. Do not put a second copy of the prompt there.
 
-Run three processes. `docker compose up -d` starts Redis (`REDIS_URL`, default `redis://127.0.0.1:6379/0`). `python -m workers.queue` asks the model. `python main.py` is only Telegram: it submits a run and polls Redis. The worker stays on the host so it can reach the model at `127.0.0.1` and the Firecrawl gateway. Durable bot data is files under `data/`.
+Run `docker compose up -d --build` for the bot, worker, and Redis. Both Python services use `docker/app/Dockerfile`, share the host data directory and top-level logs, and wait for Redis health. Stop host bot/worker processes first; use one worker and one Telegram polling process. `DOCKER_MODEL_BASE_URL` selects the host model endpoint (default `http://host.docker.internal:1234`); the model must listen on an interface reachable from containers. Compose overrides Redis with `redis://redis:6379/0`, data with `/app/data`, and the prompt with `/app/instruction.md`. For host development, start only Redis and run the two Python processes manually.
 
 ## Model call
 
@@ -119,7 +119,7 @@ Wrapped by `tools.common.json_tool` so LangChain receives a JSON string. The fun
 
 Reminders stay in this project because `assitant-mcp` cannot send a Telegram message. The worker writes them. The bot calls `configure_reminders` on the same data directory so its loop can read the file. The reminder loop in `telegram_helpers/reminders.py` calls `pending_due` and `mark_reminder_sent` from `tools/reminders.py`. `set_reminder`, `cancel_reminder`, and `mark_reminder_sent` hold `data/reminders.lock` for the whole read-modify-write, so the two processes cannot replace each other's copy. `complete_chat` sets the active chat and the active user for the duration of `ainvoke`. The reminder and lookup tools read that. One worker means one run at a time, so the id cannot belong to another chat.
 
-Firecrawl: the worker starts `docker mcp gateway run` over stdio for the `firecrawl` server enabled in Docker Desktop. The API key stays in Docker's secret store (`firecrawl.api_key`); this process does not read it. Each call opens a new gateway session. Results are cut at 12,000 characters.
+Firecrawl: the worker starts `docker mcp gateway run` over stdio for the `firecrawl` server enabled in Docker Desktop. The API key stays in Docker's secret store (`firecrawl.api_key`); this process does not read it. Each call opens a new gateway session. When `FIRECRAWL_MCP_URL` is set, the worker connects to that streamable HTTP MCP endpoint instead of launching the Docker CLI. Compose defaults `DOCKER_FIRECRAWL_MCP=0`; set it to 1 with a reachable gateway URL to enable Firecrawl in the container. Results are cut at 12,000 characters.
 
 Default tools: `firecrawl_search`, `firecrawl_scrape`, `firecrawl_map`, `firecrawl_crawl`, `firecrawl_check_crawl_status`. `FIRECRAWL_TOOLS=all` attaches every tool the server offers. `FIRECRAWL_MCP=0` skips the gateway. The gateway must already be configured (`docker mcp server list` shows `firecrawl`). The bot venv uses `mcp` 1.30 because `langchain-mcp-adapters` requires it. The separate MCP process for other clients can stay on another mcp version.
 
@@ -148,8 +148,7 @@ Optional: `ASSISTANT_MCP_DIR`, `WHISPER_MODEL`, `LLAMA_CPP_TEMPERATURE`, `LLAMA_
 ## Run
 
 ```bash
-.venv\Scripts\activate
-python main.py
+docker compose up -d --build
 ```
 
 Python 3.13. Dependencies are pinned in `requirements.txt`. Direct ones that matter: `python-telegram-bot`, `langchain`, `langchain-openai`, `langgraph-checkpoint-sqlite`, `deepagents`, `faster-whisper`, `mcp`, `ddgs`, `tzdata`. Restart the worker after a code change so it reopens the checkpointer and the memory store. This is a Telegram bot, so check behavior with a short agent call or a local transcribe, not a browser. Memory reload, per-user isolation, profile fields, tool defaults, and the 2,500-token summary keep are covered by `python -m unittest tests.test_memory`.

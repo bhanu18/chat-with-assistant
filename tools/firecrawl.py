@@ -61,6 +61,14 @@ async def _cap_firecrawl_result(request: Any, handler: Any) -> Any:
 async def _fetch_firecrawl_tools() -> list[Any]:
     from langchain_mcp_adapters.client import MultiServerMCPClient
 
+    gateway_url = os.getenv("FIRECRAWL_MCP_URL", "").strip()
+    if gateway_url:
+        client = MultiServerMCPClient(
+            {"firecrawl": {"transport": "http", "url": gateway_url}},
+            tool_interceptors=[_cap_firecrawl_result],
+        )
+        return await client.get_tools()
+
     client = MultiServerMCPClient(
         {
             "firecrawl": {
@@ -95,7 +103,7 @@ async def load_firecrawl_tools() -> list[Any]:
         tools = await _fetch_firecrawl_tools()
     except Exception as exc:
         raise SystemExit(
-            "Cannot reach the Firecrawl MCP gateway via docker mcp. "
+            "Cannot reach the Firecrawl MCP gateway. "
             f"{exc}"
         ) from exc
     by_name = {tool.name: tool for tool in tools}

@@ -1,0 +1,16 @@
+**
+!requirements.txt
+!main.py
+!instruction.md
+!agents/**
+!configs/**
+!jobs/**
+!logger/**
+!model/**
+!skills/**
+!telegram_helpers/**
+!tools/**
+!workers/**
+!docker/app/Dockerfile
+**/__pycache__/**
+**/*.pyc

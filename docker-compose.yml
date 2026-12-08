@@ -1,11 +1,50 @@
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/app/Dockerfile
+  image: chat-with-agent-app
+  env_file: .env
+  environment:
+    REDIS_URL: redis://redis:6379/0
+    DATA_DIR: /app/data
+    SYSTEM_PROMPT_FILE: /app/instruction.md
+    LLAMA_CPP_BASE_URL: ${DOCKER_MODEL_BASE_URL:-http://host.docker.internal:1234}
+    FIRECRAWL_MCP: ${DOCKER_FIRECRAWL_MCP:-0}
+    TZ: ${TZ:-Asia/Bangkok}
+  volumes:
+    - ${DATA_DIR:-./data}:/app/data
+    - ./logs:/app/logs
+  extra_hosts:
+    - host.docker.internal:host-gateway
+  depends_on:
+    redis:
+      condition: service_healthy
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 30s
+
 services:
+  bot:
+    <<: *app
+    command: ["python", "main.py"]
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "workers.queue"]
+
   redis:
     build: ./docker/redis
     image: chat-with-agent-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
 volumes:
   redis-data:
