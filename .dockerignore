@@ -8,6 +8,7 @@
 !logger/**
 !model/**
 !skills/**
+!telegram_handlers/**
 !telegram_helpers/**
 !tools/**
 !workers/**

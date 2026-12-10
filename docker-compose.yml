@@ -2,7 +2,7 @@ x-app: &app
   build:
     context: .
     dockerfile: docker/app/Dockerfile
-  image: chat-with-agent-app
+  image: chat-with-assistant
   env_file: .env
   environment:
     REDIS_URL: redis://redis:6379/0
