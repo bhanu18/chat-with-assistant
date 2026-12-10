@@ -21,7 +21,7 @@ flowchart TB
         subgraph Worker["Worker container - workers/queue.py"]
             W["Claim queued run"]
             A["Deep Agents / LangGraph<br/>agents/agent.py"]
-            C["ChatOpenAI adapter<br/>agents/orchestration.py"]
+            C["ChatOpenAI adapter<br/>agents/model_client.py"]
             T["Tools<br/>Search, weather, exchange rates<br/>Code, reminders, profile"]
             F["Structured reply renderer<br/>agents/reply.py"]
             W --> A
@@ -141,4 +141,4 @@ sequenceDiagram
     Bot->>File: Mark sent after successful delivery, with lock
 ```
 
-Source entry points: [Telegram handlers](../main.py), [run queue and status](../jobs/store.py), [worker lifecycle](../workers/queue.py), [agent and memory routing](../agents/agent.py), [model adapter](../agents/orchestration.py), [reply schema and renderer](../agents/reply.py), and [tool registration](../tools/__init__.py).
+Source entry points: [Telegram handlers](../telegram_handlers/__init__.py), [run queue and status](../jobs/store.py), [worker lifecycle](../workers/queue.py), [agent and memory routing](../agents/agent.py), [model adapter](../agents/model_client.py), [reply schema and renderer](../agents/reply.py), and [tool registration](../tools/__init__.py).

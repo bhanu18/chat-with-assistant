@@ -22,6 +22,7 @@ __pycache__/
 .ruff_cache/
 data/
 /logs/
+/message.jsonl
 .DS_Store
 node_modules/
 .next/

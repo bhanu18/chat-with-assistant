@@ -8,7 +8,8 @@ Private local Telegram bot. Each Telegram chat keeps its recent messages in `dat
 
 ```
 chat-with-agent/
-  main.py              # Telegram handlers, lifecycle, registration, and process entry
+  main.py              # Telegram lifecycle and process entry
+  telegram_handlers/   # command, message, media, reaction handlers and registration
   telegram_helpers/    # access checks, uploads, media, replies, reminders, prompts, voice
   agents/              # OpenAI-compatible client and the agent call
   model/               # shared dataclasses: ChatContext and Turn
@@ -35,7 +36,7 @@ chat-with-agent/
   data/memory/<app>.json  # MCP callers only. One file per MEMORY_APP. The bot does not read these.
 ```
 
-The bot's tools live in `tools/`. The worker calls `load_tools` and passes that list to the agent. `assitant-mcp` is a separate process for the other clients. Telegram helpers live in `telegram_helpers/`. Access checks are in `allowlist.py`, file downloads in `uploads.py`, media answer preparation in `media.py`, queued reply handling and the shared `BUSY_CHATS` set in `replies.py`, and reminder delivery in `reminders.py`. `main.py` keeps the handlers, startup/shutdown, and handler registration. These helpers are not given to the model.
+The bot's tools live in `tools/`. The worker calls `load_tools` and passes that list to the agent. `assitant-mcp` is a separate process for the other clients. Telegram helpers live in `telegram_helpers/`. Access checks are in `allowlist.py`, file downloads in `uploads.py`, media answer preparation in `media.py`, queued reply handling and the shared `BUSY_CHATS` set in `replies.py`, and reminder delivery in `reminders.py`. `telegram_handlers/` contains command, message, media, and reaction handlers and their registration. `main.py` keeps startup/shutdown and calls `register_handlers`. These helpers are not given to the model.
 
 The core prompt lives only in this project, in `instruction.md`. Detailed procedures live under `skills/` (`memory-management`, `reminders`, `interaction-handling`, `tools-usage`). `SkillsMiddleware` lists each skill's name and description on every turn. The model reads that skill's `SKILL.md` with `read_file` when the description matches. Do not paste those procedures back into `instruction.md`. The MCP project is tools only. Do not put a second copy of the prompt there.
 
@@ -43,13 +44,13 @@ Run `docker compose up -d --build` for the bot, worker, and Redis. Both Python s
 
 ## Model call
 
-`agents/agent.py` calls Deep Agents `create_deep_agent`. `agents/orchestration.py` builds the `ChatOpenAI` client:
+`agents/agent.py` calls Deep Agents `create_deep_agent`. `agents/model_client.py` builds the `ChatOpenAI` client:
 
 - `base_url` is `LLAMA_CPP_BASE_URL` plus `/v1` when it is missing (`http://127.0.0.1:1234/v1`)
 - `api_key` is `LM_API_TOKEN`, sent as `Authorization: Bearer`
 - `use_responses_api=False` so the call stays on `/v1/chat/completions`
 - `temperature` and `max_tokens` from the env (`0.7` and `2048` if unset)
-- `recursion_limit` counts every graph node, not a model call plus a tool call. `prediction_recursion_limit` sizes it for `MAX_PREDICTION_ROUNDS` lookups (8) and one `TelegramReply`: `before_agent` nodes once, each model pass runs every `before_model` node plus the model, each lookup runs the tools node, then `after_agent` once. That chain is 39 nodes. The limit is 40, because the loop needs one more tick to see that the turn is finished. The reply tool is handled inside the model node and does not take a tools step.
+- `recursion_limit` counts every graph node, not a model call plus a tool call. `prediction_recursion_limit` sizes it for `MAX_PREDICTION_ROUNDS` lookups (16) and one `TelegramReply`: `before_agent` nodes once, each model pass runs every `before_model` node plus the model, each lookup runs the tools node, then `after_agent` once. The limit is calculated from the installed graph's middleware nodes, with one extra tick to see that the turn is finished. The reply tool is handled inside the model node and does not take a tools step.
 - `checkpointer` is `AsyncSqliteSaver` on `data/checkpoints.sqlite`, opened for the life of the worker loop
 - `store` is `AsyncSqliteStore` on `data/memory.sqlite`, a different file. `await store.setup()` runs once at startup
 - one worker, so the Redis list is the lock. A run has 1800 seconds. The bot waits 60 seconds longer so it can show the worker's answer or error instead of cancelling a turn that is still finishing
@@ -58,9 +59,9 @@ The worker calls `models.list()` at startup and exits if that server has no mode
 
 The bot does not stream tokens. It submits the chat, reacts to the incoming message, and polls the run every half second. The worker claims a run only while it is still queued, calls `ainvoke`, and writes the full answer. An empty queue returns after 5 seconds. The Redis read timeout is longer than that, so the wait does not stop the worker. A run that is still queued when the cap hits means the worker is not running. The bot then marks it cancelled and drops the request body. The hash expires after one hour from the moment it is created, and again when the worker claims it. A run already inside `ainvoke` is left to finish, and its answer is not written if the bot has cancelled it.
 
-Qwen's think step arrives as `reasoning_content` on both streamed chunks and the finished chat message. `agents/orchestration.py` keeps that field on the assistant tool-call message and sends it back. Without it, the next turn stops with an empty reply even though the tool ran. The final answer is a `TelegramReply` tool call (`agents/reply.py`), passed as `ToolStrategy` so a local OpenAI-compatible server is not asked for `json_schema`. The worker renders that object into plain text: a price row is a bullet with the amount on the next line. The checkpointer is allowed to store `Line`, `Block`, and `TelegramReply`, so the next message in that chat can load the saved reply. If the model never calls the tool, the reply is the last assistant message. `LM_API_TOKEN` supplies the model server authentication token. Never log or echo it, or the Telegram bot token.
+Qwen's think step arrives as `reasoning_content` on both streamed chunks and the finished chat message. `agents/model_client.py` keeps that field on the assistant tool-call message and sends it back. Without it, the next turn stops with an empty reply even though the tool ran. The final answer is a `TelegramReply` tool call (`agents/reply.py`), passed as `ToolStrategy` so a local OpenAI-compatible server is not asked for `json_schema`. The worker renders that object into plain text: a price row is a bullet with the amount on the next line. The checkpointer is allowed to store `Line`, `Block`, and `TelegramReply`, so the next message in that chat can load the saved reply. If the model never calls the tool, the reply is the last assistant message. `LM_API_TOKEN` supplies the model server authentication token. Never log or echo it, or the Telegram bot token.
 
-Truncated generations can leave invalid tool calls in checkpoint history (for example, arguments containing only `{`). Before a model call, `agents/agent.py` removes those invalid calls and their matching tool results, preserving valid calls, message IDs, and reasoning. `agents/orchestration.py` also filters malformed arguments from the outgoing request so llama.cpp cannot reject replayed history with a JSON parse error. Arguments are never guessed and discarded calls are not executed. Regression coverage is in `tests/test_tool_history.py`.
+Truncated generations can leave invalid tool calls in checkpoint history (for example, arguments containing only `{`). Before a model call, `agents/agent.py` removes those invalid calls and their matching tool results, preserving valid calls, message IDs, and reasoning. `agents/model_client.py` also filters malformed arguments from the outgoing request so llama.cpp cannot reject replayed history with a JSON parse error. Arguments are never guessed and discarded calls are not executed. Regression coverage is in `tests/test_tool_history.py`.
 
 ## Sessions and memory
 

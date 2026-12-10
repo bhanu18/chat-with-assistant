@@ -6,7 +6,7 @@ from agents.agent import (
     complete_chat,
     ensure_model_available,
 )
-from agents.orchestration import client
+from agents.model_client import client
 
 __all__ = [
     "LlamaCppError",

@@ -17,6 +17,7 @@ COPY jobs/ jobs/
 COPY logger/ logger/
 COPY model/ model/
 COPY skills/ skills/
+COPY telegram_handlers/ telegram_handlers/
 COPY telegram_helpers/ telegram_helpers/
 COPY tools/ tools/
 COPY workers/ workers/

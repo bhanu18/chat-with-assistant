@@ -6,7 +6,7 @@ import unittest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from agents.agent import prepare_model_state
-from agents.orchestration import INVALID_TOOL_NOTE, client, sanitize_tool_history
+from agents.model_client import INVALID_TOOL_NOTE, client, sanitize_tool_history
 
 
 class ToolHistoryTests(unittest.TestCase):

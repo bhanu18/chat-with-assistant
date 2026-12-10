@@ -36,7 +36,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
 from agents.reply import TelegramReply, render_reply
-from agents.orchestration import INVALID_TOOL_NOTE
+from agents.model_client import INVALID_TOOL_NOTE
 from agents.skills_backend import ReadOnlySkillsBackend
 from configs import GENERATION_TIMEOUT_SEC, MAX_PREDICTION_ROUNDS
 from model import ChatContext
