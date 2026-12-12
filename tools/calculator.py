@@ -101,6 +101,8 @@ class Calculator:
                         if len(sequence) * count > LIMIT:
                             raise ValueError("Repeated value is too large.")
             return OPS[type(node.op)](left, right)
+        if isinstance(node, ast.BinOp):
+            raise ValueError(f"Unsupported operator: {type(node.op).__name__}")
         if isinstance(node, ast.UnaryOp):
             fn = {ast.UAdd: operator.pos, ast.USub: operator.neg, ast.Not: operator.not_}.get(type(node.op))
             if fn:
@@ -204,9 +206,34 @@ class Calculator:
         return "".join(self.output)
 
 
+def classify(exc):
+    message = str(exc)
+    if isinstance(exc, ValueError):
+        for prefix, category, hint in (
+            ("Unsupported operator:", "unsupported_operator", "Use only + - * / // % **. Bitwise operators are unavailable."),
+            ("Unsupported calculation statement: ImportFrom", "unsupported_import", "Use import math, statistics or json and qualify the function."),
+            ("Only math,", "unsupported_import", "Only import math, statistics or json."),
+            ("Only named", "unsupported_call", "Use allowed named functions such as sum(values), without methods."),
+            ("Reserved name", "reserved_name", "Choose a variable such as total_value without a leading underscore."),
+            ("Use one comprehension", "multiple_loops", "Split into separate single-loop comprehensions."),
+            ("Unsupported comprehension", "invalid_target", "Use one loop variable and index each item."),
+            ("Unsupported calculation", "unsupported_syntax", "Use assignments, arithmetic and single-loop comprehensions."),
+        ):
+            if message.startswith(prefix):
+                return category, hint
+    if isinstance(exc, SyntaxError):
+        return "syntax", "Check syntax and indentation."
+    if isinstance(exc, (TypeError, LookupError)):
+        return "invalid_operand", "Check variable names, value types and indices."
+    if isinstance(exc, ArithmeticError):
+        return "arithmetic", "Check the inputs and numeric range."
+    return "calculation_error", "Simplify the expression and reduce the input size."
+
+
 if __name__ == "__main__":
     try:
         result = {"ok": True, "stdout": Calculator().run(sys.stdin.read(8001)), "stderr": ""}
     except Exception as exc:
-        result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:2000], "stdout": ""}
+        category, hint = classify(exc)
+        result = {"ok": False, "category": category, "hint": hint, "error": f"{type(exc).__name__}: {exc}"[:2000], "stdout": ""}
     sys.stdout.write(json.dumps(result))

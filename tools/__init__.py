@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from logger import configure_tool_log, log_call
-from tools.code import configure_sandbox, run_code
+from tools.code import configure_sandbox, async_run_code
 from tools.common import json_tool
 from tools.firecrawl import load_firecrawl_tools
 from tools.lookup import get_exchange_rate, get_weather, web_search
@@ -15,7 +15,7 @@ from tools.profile import update_profile
 from tools.reminders import cancel_reminder, configure_reminders, list_reminders, set_reminder
 
 LOCAL_TOOLS = (
-    run_code,
+    async_run_code,
     web_search,
     get_weather,
     get_exchange_rate,

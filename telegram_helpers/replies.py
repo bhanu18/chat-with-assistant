@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import re
+import time
 
 from typing import Any
 
@@ -45,11 +48,27 @@ def input_reaction(message: Message, text: str | None = None) -> str:
     return "👍"
 
 
+def _reaction_error(exc: TelegramError) -> str:
+    reason = str(exc)
+    for key in ("TELEGRAM_BOT_TOKEN", "LM_API_TOKEN"):
+        secret = os.getenv(key)
+        if secret:
+            reason = reason.replace(secret, "[redacted]")
+    reason = re.sub(r"https?://\S+", "[url]", reason, flags=re.IGNORECASE)
+    reason = re.sub(r"\d{5,}(:|%3[aA])[\w-]+", "[redacted]", reason)
+    return " ".join(reason.split())[:240] or "No description"
+
+
 async def react_to_input(message: Message, text: str | None = None) -> None:
+    emoji = input_reaction(message, text)
     try:
-        await message.set_reaction(input_reaction(message, text))
-    except TelegramError:
-        logger.info("Could not react to message %s", message.message_id)
+        await message.set_reaction(emoji)
+    except TelegramError as exc:
+        logger.warning(
+            "Could not react to message %s emoji=%s error=%s cause=%s reason=%s",
+            message.message_id, emoji, type(exc).__name__,
+            type(exc.__cause__).__name__ if exc.__cause__ else "none", _reaction_error(exc),
+        )
 
 
 async def stream_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, content: str | list[dict[str, Any]], *, holds_busy: bool = False, reply_to_message_id: int | None = None) -> None:
@@ -73,6 +92,9 @@ async def stream_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, conte
                 )
             return
         BUSY_CHATS.add(chat_id)
+    started = time.monotonic()
+    run_id = None
+    delivered = False
     try:
         try:
             if message is not None and not holds_busy:
@@ -108,6 +130,9 @@ async def stream_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, conte
                 text=truncate(shown),
                 reply_to_message_id=reply_to_message_id,
             )
+        delivered = True
         remember(chat_id, answer.message_id, shown)
     finally:
         BUSY_CHATS.discard(chat_id)
+        logger.info("%s", json.dumps({"stage": "telegram_reply", "turn_id": run_id,
+                    "end_to_end_ms": round((time.monotonic() - started) * 1000), "delivered": delivered}))

@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
-import math
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -19,27 +18,24 @@ from deepagents import (
     register_harness_profile,
 )
 from deepagents.backends import CompositeBackend, StateBackend
-from deepagents.backends.utils import create_file_data
 from deepagents.middleware.skills import SkillsMiddleware
-from deepagents.middleware.summarization import (
-    SummarizationMiddleware,
-    SummarizationToolMiddleware,
-)
+from deepagents.middleware.filesystem import FilesystemMiddleware
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, dynamic_prompt
 from langchain.agents.structured_output import ToolStrategy
-from langchain.messages import RemoveMessage
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
-from langchain_core.messages.utils import count_tokens_approximately
+from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_openai import ChatOpenAI
-from langgraph.graph.message import REMOVE_ALL_MESSAGES
+from langgraph.errors import GraphRecursionError
 
 from agents.reply import TelegramReply, render_reply
-from agents.model_client import INVALID_TOOL_NOTE
 from agents.skills_backend import ReadOnlySkillsBackend
+from agents.context_manager import ContextManager, ContextMiddleware, VERIFICATION_SKILL
+from agents.token_budget import estimate
+from configs.context import ContextConfig
 from configs import GENERATION_TIMEOUT_SEC, MAX_PREDICTION_ROUNDS
 from model import ChatContext
+from model.retries import TurnMetrics, active_metrics
 from tools.memory import PersonalMemoryBackend, memory_namespace
 from tools.profile import (
     configure_profile,
@@ -53,11 +49,7 @@ from tools.turn import clear_turn
 _API_TOKEN = ""
 AGENT: Any = None
 CHAT_TIMEZONE = "Asia/Bangkok"
-SUMMARY_TOKEN_TRIGGER = 6_000
-SUMMARY_KEEP_TOKENS = 2_500
 DEFAULT_CONTEXT_TOKENS = 32_768
-MAX_TOOL_RESULT_CHARS = 8_000
-TOOL_PREVIEW_CHARS = 6_000
 logger = logging.getLogger(__name__)
 MEMORY_SOURCES = ["/memories/AGENTS.md"]
 _SKILLS_DIR = Path(__file__).resolve().parents[1] / "skills"
@@ -271,79 +263,6 @@ def strip_history_media(messages: list[BaseMessage]) -> list[BaseMessage] | None
     return prepared
 
 
-def _media_state_update(state: dict[str, Any]) -> dict[str, Any] | None:
-    kept = strip_history_media(list(state.get("messages") or []))
-    if kept is None:
-        return None
-    return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *kept]}
-
-
-def prepare_model_state(state: dict[str, Any]) -> dict[str, Any] | None:
-    """Persist bounded tool previews before summarization, including built-in tools.
-
-    Keep full results in thread-local scratch files. Message IDs and tool-call
-    IDs remain unchanged so tool pairing and summary cutoffs stay valid.
-    """
-    messages = list(state.get("messages") or [])
-    prepared = strip_history_media(messages) or list(messages)
-    files = {}
-    invalid_ids = set()
-    for index, message in enumerate(prepared):
-        if isinstance(message, AIMessage) and message.invalid_tool_calls:
-            invalid_ids.update(call["id"] for call in message.invalid_tool_calls if call.get("id"))
-            extra = dict(message.additional_kwargs)
-            extra.pop("tool_calls", None)
-            content = message.content
-            repaired_content = (
-                [*content, {"type": "text", "text": INVALID_TOOL_NOTE}]
-                if isinstance(content, list)
-                else (content + "\n" + INVALID_TOOL_NOTE).strip()
-            )
-            prepared[index] = message.model_copy(update={
-                "content": repaired_content, "invalid_tool_calls": [], "additional_kwargs": extra,
-            })
-            logger.warning("Removed %d invalid tool call(s) from checkpoint history", len(message.invalid_tool_calls))
-            continue
-        if not isinstance(message, ToolMessage):
-            continue
-        body = message.content if isinstance(message.content, str) else json.dumps(
-            message.content, ensure_ascii=False, default=str
-        )
-        if len(body) <= MAX_TOOL_RESULT_CHARS:
-            continue
-        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
-        path = f"/large_tool_results/local_{digest}.txt"
-        if path not in (state.get("files") or {}):
-            files[path] = create_file_data(body)
-        preview = (
-            body[:TOOL_PREVIEW_CHARS]
-            + f"\n\n[Result shortened from {len(body)} characters. Full result saved at {path}. "
-              "Use grep to find relevant passages, then read_file with a small offset/limit "
-              "(for example 10 lines). Do not reread the entire file.]"
-        )
-        prepared[index] = message.model_copy(update={"content": preview})
-        logger.info("Offloaded oversized tool result: tool=%s chars=%d preview_chars=%d",
-                    message.name, len(body), len(preview))
-    prepared = [m for m in prepared if not (isinstance(m, ToolMessage) and m.tool_call_id in invalid_ids)]
-    if _same_messages(prepared, messages):
-        return None
-    update = {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *prepared]}
-    if files:
-        update["files"] = files
-    return update
-
-
-def local_token_count(messages: Any, *, tools: Any = None) -> int:
-    """Conservative estimate including Qwen reasoning echoed in API requests."""
-    messages = list(messages)
-    count = count_tokens_approximately(messages, tools=tools, chars_per_token=2.5)
-    reasoning_chars = sum(
-        len(str(getattr(m, "additional_kwargs", {}).get("reasoning_content", "")).encode("utf-8"))
-        for m in messages
-    )
-    return count + math.ceil(reasoning_chars / 2.5)
-
-
 def _system_text(message: Any) -> str:
     if message is None:
         return ""
@@ -378,55 +297,15 @@ def chat_context_prompt(request: ModelRequest) -> str:
     return f"{base}\n\n{note}" if base else note
 
 
-class _LocalSummarizationMiddleware(SummarizationMiddleware):
-    """Summarize early for a local model, and drop stale images before that summary."""
-
-    def __init__(self, model: BaseChatModel, context_tokens: int = DEFAULT_CONTEXT_TOKENS) -> None:
-        self.context_tokens = context_tokens
-        super().__init__(
-            model=model,
-            backend=StateBackend(),
-            trigger=("tokens", SUMMARY_TOKEN_TRIGGER),
-            keep=("tokens", SUMMARY_KEEP_TOKENS),
-            token_counter=local_token_count,
-        )
-
-    def _input_budget(self, request: ModelRequest) -> int:
-        # Local GGUF models often have no profile. Without an explicit budget,
-        # the base middleware will summarize but send oversized trailing results.
-        limits = [self.context_tokens]
-        profile = request.model.profile
-        if isinstance(profile, dict) and isinstance(profile.get("max_input_tokens"), int):
-            limits.append(profile["max_input_tokens"])
-        output = max(
-            [2048] + [v for key in ("max_tokens", "max_completion_tokens", "max_output_tokens")
-                      if isinstance(v := request.model_settings.get(key, getattr(request.model, key, None)), int)]
-        )
-        return max(0, int(min(limits) * 0.85) - output)
+class _AssistantSkillsMiddleware(SkillsMiddleware):
+    """ContextManager supplies the inline skill. Never advertise a separate read."""
 
     @property
     def name(self) -> str:
-        return "SummarizationMiddleware"
+        return "SkillsMiddleware"
 
-    def before_model(self, state: dict[str, Any], runtime: Any) -> dict[str, Any] | None:
-        del runtime
-        return prepare_model_state(state)
-
-    async def abefore_model(self, state: dict[str, Any], runtime: Any) -> dict[str, Any] | None:
-        del runtime
-        return prepare_model_state(state)
-
-    def _without_stale_media(self, request: ModelRequest) -> ModelRequest:
-        stripped = strip_history_media(list(request.messages))
-        if stripped is None:
-            return request
-        return request.override(messages=stripped)
-
-    def wrap_model_call(self, request: ModelRequest, handler: Any) -> Any:
-        return super().wrap_model_call(self._without_stale_media(request), handler)
-
-    async def awrap_model_call(self, request: ModelRequest, handler: Any) -> Any:
-        return await super().awrap_model_call(self._without_stale_media(request), handler)
+    def _format_skills_list(self, skills):
+        return super()._format_skills_list([s for s in skills if s["name"] != VERIFICATION_SKILL])
 
 
 class _FreshMemoryMiddleware(MemoryMiddleware):
@@ -450,6 +329,46 @@ class _FreshMemoryMiddleware(MemoryMiddleware):
     async def abefore_agent(self, state: Any, runtime: Any, config: RunnableConfig) -> Any:
         return await super().abefore_agent(self._without_snapshot(state), runtime, config)
 
+    def _bounded_memory(self, request: ModelRequest) -> ModelRequest:
+        manager = getattr(self, "context_manager", None)
+        if manager is None:
+            return request
+        messages = request.messages
+        latest = next((m for m in reversed(messages) if m.type == "human"), None)
+        words = set(str(latest.content if latest else "").casefold().split())
+        contents = dict(request.state.get("memory_contents", {}))
+        for path, text in contents.items():
+            if estimate(text) <= manager.config.memory_budget:
+                continue
+            # Retain storage rules verbatim and rank subject sections, preserving headings.
+            sections = text.split("\n## ")
+            kept = sections[0]
+            ranked = sorted(enumerate(sections[1:]), key=lambda row: -sum(w in row[1].casefold() for w in words))
+            for _, section in ranked:
+                heading, _, body = section.partition("\n")
+                addition = "\n## " + heading + "\n"
+                for line in body.splitlines():
+                    if estimate(kept + addition + line) <= manager.config.memory_budget - 80:
+                        addition += line + "\n"
+                if addition.strip() != ("## " + heading).strip():
+                    kept += addition
+            contents[path] = kept + "\n[Additional facts remain in " + path + "; use read_file for relevant excerpts.]"
+        return request.override(state={**request.state, "memory_contents": contents})
+
+    def wrap_model_call(self, request: ModelRequest, handler: Any) -> Any:
+        manager = getattr(self, "context_manager", None)
+        request = self.modify_request(self._bounded_memory(request))
+        if manager is None:
+            return handler(request)
+        async def invoke_sync(prepared: ModelRequest) -> Any:
+            return handler(prepared)
+        return asyncio.run(manager.invoke(request, invoke_sync))
+
+    async def awrap_model_call(self, request: ModelRequest, handler: Any) -> Any:
+        request = self.modify_request(self._bounded_memory(request))
+        manager = getattr(self, "context_manager", None)
+        return await manager.invoke(request, handler) if manager else await handler(request)
+
 
 class _PrepareTurnMiddleware(AgentMiddleware):
     """Load this sender's profile before memory is read, and drop it when the turn ends."""
@@ -469,6 +388,18 @@ class _PrepareTurnMiddleware(AgentMiddleware):
         private = bool(getattr(ctx, "private", False))
         await prepare_turn(user_id if isinstance(user_id, int) else None, private)
         return None
+
+    def wrap_model_call(self, request: ModelRequest, handler: Any) -> Any:
+        ctx = request.runtime.context
+        set_active_chat(getattr(ctx, "chat_id", None))
+        asyncio.run(prepare_turn(getattr(ctx, "user_id", None), bool(getattr(ctx, "private", False))))
+        return handler(request)
+
+    async def awrap_model_call(self, request: ModelRequest, handler: Any) -> Any:
+        ctx = request.runtime.context
+        set_active_chat(getattr(ctx, "chat_id", None))
+        await prepare_turn(getattr(ctx, "user_id", None), bool(getattr(ctx, "private", False)))
+        return await handler(request)
 
     def after_agent(self, state: dict[str, Any], runtime: Any) -> dict[str, Any] | None:
         del state, runtime
@@ -516,12 +447,15 @@ def build_agent(
     checkpointer: Any,
     store: Any,
     context_tokens: int = DEFAULT_CONTEXT_TOKENS,
+    context_config: ContextConfig | None = None,
 ) -> Any:
     global AGENT, _API_TOKEN
     _API_TOKEN = api_token
     configure_profile(store)
     _register_local_profile()
-    summary = _LocalSummarizationMiddleware(client, context_tokens=context_tokens)
+    policy = context_config or ContextConfig(context_tokens=context_tokens)
+    manager = ContextManager(policy, getattr(client, "_context_counter", None))
+    summary = ContextMiddleware(manager)
     backend = memory_backend()
     prepare = _PrepareTurnMiddleware()
     memory = _FreshMemoryMiddleware(
@@ -529,12 +463,15 @@ def build_agent(
         sources=MEMORY_SOURCES,
         add_cache_control=True,
     )
-    skills = SkillsMiddleware(backend=backend, sources=SKILL_SOURCES)
+    memory.context_manager = manager
+    skills = _AssistantSkillsMiddleware(backend=backend, sources=SKILL_SOURCES)
     AGENT = create_deep_agent(
         model=client,
         tools=tools,
         system_prompt=system_prompt,
-        middleware=[summary, SummarizationToolMiddleware(summary), chat_context_prompt, prepare, memory, skills],
+        middleware=[FilesystemMiddleware(backend=backend, tool_token_limit_before_evict=None,
+                                         human_message_token_limit_before_evict=None),
+                    summary, prepare, chat_context_prompt, memory, skills],
         memory=MEMORY_SOURCES,
         backend=backend,
         context_schema=ChatContext,
@@ -573,6 +510,8 @@ async def complete_chat(
     chat_id: int,
     user_id: int | None = None,
     private: bool = False,
+    *,
+    run_id: str | None = None,
 ) -> str:
     """Run one agent turn and return the full answer. The caller does not stream it.
 
@@ -581,11 +520,16 @@ async def complete_chat(
     """
     if AGENT is None:
         raise LlamaCppError("The model client is not connected.")
+    started = time.monotonic()
+    turn = TurnMetrics(started, started + GENERATION_TIMEOUT_SEC)
+    if run_id:
+        turn.turn_id = run_id
+    token = active_metrics.set(turn)
     try:
         set_active_chat(chat_id)
         try:
-            await prepare_turn(user_id, private)
             async with asyncio.timeout(GENERATION_TIMEOUT_SEC):
+                await prepare_turn(user_id, private)
                 result = await AGENT.ainvoke(
                     {"messages": [{"role": "user", "content": content}]},
                     config={
@@ -606,6 +550,11 @@ async def complete_chat(
         raise LlamaCppError("The model took too long to answer.") from exc
     except LlamaCppError:
         raise
+    except GraphRecursionError as exc:
+        raise LlamaCppError("The model reached its tool-step limit. Completed operations were kept; please narrow the remaining task.") from exc
     except Exception as exc:
         raise LlamaCppError(_public_error(exc)) from exc
+    finally:
+        active_metrics.reset(token)
+        logger.info("%s", json.dumps(turn.report()))
     return _final_text(result)

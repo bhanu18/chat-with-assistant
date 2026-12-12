@@ -90,6 +90,16 @@ def _record(
     # Imported here: the tools package imports this module while it loads.
     from tools.reminders import active_chat_id
 
+    from model.retries import active_metrics
+
+    payload = result
+    if isinstance(result, str):
+        try:
+            payload = json.loads(result)
+        except (ValueError, RecursionError):
+            payload = None
+    if isinstance(payload, dict) and payload.get("ok") is False:
+        ok = False
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     chat_id = active_chat_id()
     row: dict[str, Any] = {
@@ -100,7 +110,12 @@ def _record(
         "ok": ok,
         "ms": elapsed_ms,
     }
-    if ok:
+    turn = active_metrics.get()
+    if turn:
+        row.update(turn_id=turn.turn_id, elapsed_ms=round((time.monotonic() - turn.started) * 1000))
+    if name == "run_code" and isinstance(payload, dict):
+        row.update({k: payload[k] for k in ("attempt", "attempt_kind", "category") if k in payload})
+    if error is None:
         row["result"] = _clip_text(_as_text(result), _RESULT_LIMIT)
     else:
         row["error"] = _clip_text(str(error), _RESULT_LIMIT)

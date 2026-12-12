@@ -45,6 +45,8 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         level=logging.INFO,
     )
+    # HTTPX request URLs contain Telegram's bot token.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     os.environ.setdefault("LANGSMITH_TRACING", "false")
     os.environ.setdefault("LANGCHAIN_TRACING_V2", "false")
 

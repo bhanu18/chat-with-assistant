@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import os
 from typing import Any
 
-MAX_FIRECRAWL_CHARS = 12_000
 DEFAULT_FIRECRAWL_TOOLS = (
     "firecrawl_search",
     "firecrawl_scrape",
@@ -30,34 +28,6 @@ def firecrawl_tool_names() -> set[str] | None:
     return {part.strip() for part in raw.split(",") if part.strip()}
 
 
-def _truncate_mcp_result(result: Any) -> Any:
-    from langchain_core.messages import ToolMessage
-    from mcp.types import CallToolResult, TextContent
-
-    if isinstance(result, ToolMessage):
-        content = result.content
-        text = content if isinstance(content, str) else json.dumps(content, default=str)
-        if len(text) > MAX_FIRECRAWL_CHARS:
-            result.content = text[:MAX_FIRECRAWL_CHARS] + "\n…(truncated)"
-        return result
-    if isinstance(result, CallToolResult):
-        parts: list[str] = []
-        for block in result.content:
-            text = getattr(block, "text", None)
-            if isinstance(text, str):
-                parts.append(text)
-        joined = "".join(parts)
-        if len(joined) > MAX_FIRECRAWL_CHARS:
-            result.content = [
-                TextContent(type="text", text=joined[:MAX_FIRECRAWL_CHARS] + "\n…(truncated)")
-            ]
-    return result
-
-
-async def _cap_firecrawl_result(request: Any, handler: Any) -> Any:
-    return _truncate_mcp_result(await handler(request))
-
-
 async def _fetch_firecrawl_tools() -> list[Any]:
     from langchain_mcp_adapters.client import MultiServerMCPClient
 
@@ -65,7 +35,6 @@ async def _fetch_firecrawl_tools() -> list[Any]:
     if gateway_url:
         client = MultiServerMCPClient(
             {"firecrawl": {"transport": "http", "url": gateway_url}},
-            tool_interceptors=[_cap_firecrawl_result],
         )
         return await client.get_tools()
 
@@ -87,7 +56,6 @@ async def _fetch_firecrawl_tools() -> list[Any]:
                 "env": dict(os.environ),
             }
         },
-        tool_interceptors=[_cap_firecrawl_result],
     )
     return await client.get_tools()
 
@@ -109,7 +77,7 @@ async def load_firecrawl_tools() -> list[Any]:
     by_name = {tool.name: tool for tool in tools}
     wanted = firecrawl_tool_names()
     if wanted is None:
-        return list(tools)
+        return list(tools) + _basic_wrappers(by_name)
     missing = sorted(wanted - set(by_name))
     if missing:
         available = ", ".join(sorted(by_name)) or "(none)"
@@ -120,4 +88,21 @@ async def load_firecrawl_tools() -> list[Any]:
     selected.extend(
         by_name[name] for name in sorted(wanted) if name not in DEFAULT_FIRECRAWL_TOOLS
     )
-    return selected
+    return selected + _basic_wrappers({tool.name: tool for tool in selected})
+
+
+def _basic_wrappers(by_name: dict[str, Any]) -> list[Any]:
+    """Small schemas for common operations; original tools remain registered."""
+    from langchain_core.tools import StructuredTool
+    result = []
+    if "firecrawl_search" in by_name:
+        async def search_web(query: str, limit: int = 5) -> Any:
+            return await by_name["firecrawl_search"].ainvoke({"query": query, "limit": max(1, min(limit, 5))})
+        result.append(StructuredTool.from_function(coroutine=search_web, name="search_web",
+                      description="Search the web with Firecrawl; returns titles, URLs, and excerpts. Use discovery for advanced Firecrawl options."))
+    if "firecrawl_scrape" in by_name:
+        async def read_web_page(url: str) -> Any:
+            return await by_name["firecrawl_scrape"].ainvoke({"url": url, "formats": ["markdown"], "onlyMainContent": True})
+        result.append(StructuredTool.from_function(coroutine=read_web_page, name="read_web_page",
+                      description="Read the main text of a web page. Use discovery for advanced Firecrawl options."))
+    return result

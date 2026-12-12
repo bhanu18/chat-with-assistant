@@ -53,6 +53,7 @@ async def process_run(run_id: str) -> None:
             job["chat_id"],
             user_id=job.get("user_id"),
             private=bool(job.get("private")),
+            run_id=run_id,
         )
     except LlamaCppError as exc:
         if await _still_open(run_id):
@@ -75,6 +76,7 @@ async def serve() -> None:
         timeout=GENERATION_TIMEOUT_SEC,
         max_retries=0,
         use_responses_api=False,
+        context_config=config["context_config"],
     )
     try:
         served = ensure_model_available(
@@ -102,6 +104,7 @@ async def serve() -> None:
                     checkpointer=checkpointer,
                     store=store,
                     context_tokens=config["context_tokens"],
+                    context_config=config["context_config"],
                 )
                 logger.info("Worker waiting for runs (%s tools)", len(tools))
                 while True:

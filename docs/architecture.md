@@ -62,7 +62,7 @@ flowchart TB
 - Run `docker compose up -d --build` for Redis, the worker, and the bot, with the model server available separately. The worker validates the configured model at startup.
 - The single worker processes one run at a time. `BUSY_CHATS` prevents a second generation in the same chat.
 - Conversation history is keyed by Telegram chat ID. Private personal memory is keyed by sender user ID; non-private chats use generic memory and cannot write personal facts.
-- The agent reloads durable facts at each turn, adds profile and timezone context, removes older image/video payloads, and summarizes long conversations. Skills are read when needed.
+- The agent reloads durable facts at each turn and adds profile, timezone, and skill context. `ContextManager` then selects tools and prepares a bounded inference copy. Original messages and full tool results remain stored; completed history is summarized under pressure. A final serialized-request guard includes the `TelegramReply` schema. See [context management](context-management.md).
 - Tools execute in the worker. The separate sibling `assitant-mcp` project is not part of this bot's execution path. The Firecrawl gateway is a separate integration.
 - Replies are completed before display: despite its name, `stream_reply` displays a spinner and polls Redis rather than streaming model tokens.
 

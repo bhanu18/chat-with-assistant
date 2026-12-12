@@ -9,6 +9,7 @@ import secrets
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,7 @@ MAX_REMINDER_MINUTES = 60 * 24 * 366
 
 _LOCK = threading.Lock()
 _DATA_DIR: Path | None = None
-_ACTIVE_CHAT_ID: int | None = None
+_ACTIVE_CHAT_ID: ContextVar[int | None] = ContextVar("telegram_chat", default=None)
 
 
 def configure_reminders(data_dir: Path) -> None:
@@ -33,13 +34,12 @@ def configure_reminders(data_dir: Path) -> None:
 
 
 def set_active_chat(chat_id: int | None) -> None:
-    global _ACTIVE_CHAT_ID
-    _ACTIVE_CHAT_ID = chat_id
+    _ACTIVE_CHAT_ID.set(chat_id)
 
 
 def active_chat_id() -> int | None:
     """The chat whose turn is running, or null when no turn is active."""
-    return _ACTIVE_CHAT_ID
+    return _ACTIVE_CHAT_ID.get()
 
 
 def _path() -> Path:
@@ -175,9 +175,10 @@ def resolve_due(
 
 
 def _active_chat() -> int:
-    if _ACTIVE_CHAT_ID is None:
+    chat_id = _ACTIVE_CHAT_ID.get()
+    if chat_id is None:
         raise ValueError("No active chat. Reminders can only be set from a Telegram message.")
-    return _ACTIVE_CHAT_ID
+    return chat_id
 
 
 def _reminder_view(row: dict[str, Any]) -> dict[str, Any]:

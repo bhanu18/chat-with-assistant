@@ -186,6 +186,12 @@ def load_config() -> dict[str, Any]:
     if context_tokens < 4096:
         raise SystemExit("LLAMA_CPP_CONTEXT_TOKENS must be at least 4096.")
 
+    from configs.context import ContextConfig
+    try:
+        context_config = ContextConfig.from_env()
+    except ValueError as exc:
+        raise SystemExit(f"Invalid context configuration: {exc}") from exc
+
     return {
         "telegram_bot_token": token,
         "owner_ids": owners,
@@ -197,7 +203,8 @@ def load_config() -> dict[str, Any]:
         "lm_api_token": lm_api_token,
         "whisper_model": os.getenv("WHISPER_MODEL", "base").strip() or "base",
         "temperature": float(os.getenv("LLAMA_CPP_TEMPERATURE", "0.7")),
-        "max_tokens": int(os.getenv("LLAMA_CPP_MAX_TOKENS", "2048")),
+        "max_tokens": context_config.profiles["general"].max_tokens,
+        "context_config": context_config,
         "context_tokens": context_tokens,
         "data_dir": data_dir,
         "allowlist_path": data_dir / "allowed_users.json",

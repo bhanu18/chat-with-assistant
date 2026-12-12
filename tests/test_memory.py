@@ -21,7 +21,6 @@ from langgraph.store.sqlite.aio import AsyncSqliteStore
 
 import tools
 from agents.agent import (
-    _LocalSummarizationMiddleware,
     build_agent,
     prediction_recursion_limit,
     strip_history_media,
@@ -318,6 +317,7 @@ class MemoryTests(unittest.TestCase):
             "tools-usage",
         ):
             self.assertIn(skill_name, first)
+        self.assertNotIn("reasoning-verification", first)
         self.assertIn("RenamedPerson", second)
         self.assertNotIn("Zedwick", second)
         self.assertNotIn("RenamedPerson", other)
@@ -409,10 +409,11 @@ class MemoryTests(unittest.TestCase):
                 self.assertIsInstance(again["structured_response"], TelegramReply)
 
     def test_token_keep_cuts_a_short_heavy_thread(self) -> None:
-        middleware = _LocalSummarizationMiddleware(RecordingChat())
-        self.assertEqual(middleware._lc_helper.keep, ("tokens", 2500))
+        from agents.history import HistoryCompactor
+        from configs.context import ContextConfig
+        middleware = HistoryCompactor(ContextConfig())
         messages = [HumanMessage(content="word " * 4000) for _ in range(4)]
-        cutoff = middleware._determine_cutoff_index(messages)
+        cutoff = middleware.cutoff(messages)
         self.assertGreater(cutoff, 0)
         self.assertLess(cutoff, len(messages))
 

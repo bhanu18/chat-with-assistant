@@ -97,7 +97,7 @@ Owners come from `.env` and cannot be denied with `/deny`. Other users must be a
 
 ## Memory and tools
 
-- Each Telegram chat has its own persistent conversation thread. Older conversations are summarized, and old media is replaced with placeholders to limit context size.
+- Each Telegram chat has its own persistent conversation thread. Inference uses a bounded view: older conversations are summarized and old media is replaced with placeholders without rewriting the original messages.
 - Private chats share durable facts and a structured profile per Telegram user. Other chats use generic memory rules and cannot write personal memory.
 - Profiles support name, language, tone, formality, timezone, currency, units, and home place. Defaults include `Asia/Bangkok`, THB, and metric units.
 - Tools include web search, weather, reference exchange rates, optional Firecrawl tools, and restricted calculations. `run_code` uses a limited calculation interpreter; it does not execute arbitrary Python or shell commands.
@@ -130,20 +130,28 @@ Back up the data directory when moving the bot. Redis also stores queued message
 | --- | --- | --- |
 | `DATA_DIR` | `./data` | Runtime storage directory |
 | `WHISPER_MODEL` | `base` | Local speech transcription model |
-| `LLAMA_CPP_TEMPERATURE` | `0.7` | Model sampling temperature |
-| `LLAMA_CPP_MAX_TOKENS` | `2048` | Output token allowance |
+| `LLAMA_CPP_TEMPERATURE` | Task-dependent | Optional legacy sampling override for all tasks |
+| `LLAMA_CPP_MAX_TOKENS` | Task-dependent: 4096 or 8192 | Optional legacy output override for all tasks |
 | `LLAMA_CPP_CONTEXT_TOKENS` | `32768` | Local context budget; must match the server's loaded window |
 | `FIRECRAWL_MCP` | `1` | Enable the Docker MCP Firecrawl integration |
 | `FIRECRAWL_TOOLS` | Search, scrape, map, crawl, crawl status | Comma-separated tool names, or `all` |
 
 Context length is configured when loading the model in the server; the bot's context budget does not change that setting. LangSmith tracing is disabled at startup unless explicitly configured in the environment.
 
+Context control runs on every model round, including tool follow-ups and summary calls. The default prompt allowance is 23,552 tokens (32,768 context minus 8,192 completion reserve and 1,024 safety margin). At 80% pressure the worker summarizes completed history automatically. Tool schemas are selected by intent; `discover_tools` makes additional configured tools available. Full large results remain in thread-local artifacts with bounded retrieval.
+
+See [context management](docs/context-management.md) for configuration, migration notes, measurements, and limitations. `.env.example` lists overrides; your existing `.env` is not rewritten.
+
 ## Development
 
 ```powershell
 python -m unittest discover -s tests
+python -m scripts.benchmark_context --fixture data/postman/ferryman.request.json
+python -m scripts.benchmark_context --fixture data/postman/ferryman.request.json --server
 ```
 
 Focused memory checks run with `python -m unittest tests.test_memory`. They cover memory reload, user isolation, profiles, tool defaults, and summary retention.
+
+The benchmark never executes captured tools or writes to the conversation databases. `--server` uses the configured model server's template/tokenizer endpoints. Without it, counts are conservative estimates. Add `--summarize` only to also run isolated summary inference. Private captured requests remain under ignored `data/`.
 
 See [AGENTS.md](AGENTS.md) for implementation contracts and [docs/architecture.md](docs/architecture.md) for architecture and message-flow diagrams.

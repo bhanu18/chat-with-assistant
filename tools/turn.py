@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from model import Turn
+from contextvars import ContextVar
 
 
-_TURN: Turn | None = None
+_TURN: ContextVar[Turn | None] = ContextVar("telegram_turn", default=None)
 
 
 def set_turn(
@@ -13,14 +14,12 @@ def set_turn(
     private: bool,
     profile: dict[str, str] | None,
 ) -> None:
-    global _TURN
-    _TURN = Turn(user_id, private, profile)
+    _TURN.set(Turn(user_id, private, profile))
 
 
 def clear_turn() -> None:
-    global _TURN
-    _TURN = None
+    _TURN.set(None)
 
 
 def current_turn() -> Turn | None:
-    return _TURN
+    return _TURN.get()

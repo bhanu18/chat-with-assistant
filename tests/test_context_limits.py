@@ -10,9 +10,11 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.store.sqlite.aio import AsyncSqliteStore
 
 from agents.agent import (
-    LlamaCppError, MAX_TOOL_RESULT_CHARS, _LocalSummarizationMiddleware,
-    _final_text, build_agent, local_token_count, prepare_model_state,
+    LlamaCppError, _final_text, build_agent,
 )
+from agents.tool_results import ToolResultProcessor
+from agents.token_budget import payload_estimate, estimate
+from configs.context import ContextConfig
 from agents.reply import TelegramReply, checkpoint_serializer
 from model import ChatContext
 from tests.test_memory import RecordingChat, _CALLS
@@ -22,30 +24,29 @@ class ContextLimitTests(unittest.TestCase):
     def test_offload_preserves_result_and_tool_identity(self):
         body = "history line\n" * 6000
         original = ToolMessage(content=body, name="read_file", tool_call_id="read-1", id="result-1")
-        update = prepare_model_state({"messages": [original]})
-        preview = update["messages"][-1]
+        processor = ToolResultProcessor(ContextConfig())
+        files = processor.artifacts([original], {})
+        preview = processor.process([original], files)[0]
         self.assertEqual(preview.id, original.id)
         self.assertEqual(preview.tool_call_id, original.tool_call_id)
-        self.assertLess(len(preview.content), MAX_TOOL_RESULT_CHARS)
-        self.assertIn("read_file", preview.content)
-        file = next(iter(update["files"].values()))
+        self.assertLessEqual(estimate(preview.content), 3000)
+        self.assertIn("retrieve_tool_result", preview.content)
+        file = next(iter(files.values()))
         self.assertEqual(file["content"], body)
         self.assertEqual(original.content, body)
-        self.assertIsNone(prepare_model_state({"messages": [preview], "files": update["files"]}))
+        self.assertEqual(processor.artifacts([original], files), {})
 
     def test_small_results_are_unchanged(self):
         message = ToolMessage(content="ok", tool_call_id="1")
-        self.assertIsNone(prepare_model_state({"messages": [message]}))
+        processor = ToolResultProcessor(ContextConfig())
+        self.assertEqual(processor.process([message], {})[0], message)
 
     def test_reasoning_and_answer_reservation(self):
-        plain = AIMessage(content="")
-        thinking = AIMessage(content="", additional_kwargs={"reasoning_content": "x" * 1000})
-        self.assertGreaterEqual(local_token_count([thinking]) - local_token_count([plain]), 400)
-        middleware = _LocalSummarizationMiddleware(RecordingChat(), context_tokens=32768)
-        request = SimpleNamespace(model=SimpleNamespace(profile=None, max_tokens=4096), model_settings={})
-        self.assertEqual(middleware._input_budget(request), int(32768 * .85) - 4096)
-        request.model_settings = {"max_tokens": 8192}
-        self.assertEqual(middleware._input_budget(request), int(32768 * .85) - 8192)
+        plain = {"messages": [{"role": "assistant", "content": ""}]}
+        thinking = {"messages": [{"role": "assistant", "content": "", "reasoning_content": "x" * 1000}]}
+        self.assertGreaterEqual(payload_estimate(thinking).tokens - payload_estimate(plain).tokens, 400)
+        self.assertEqual(ContextConfig().prompt_budget(4096), 23552)
+        self.assertEqual(ContextConfig().prompt_budget(8192), 23552)
 
     def test_length_limited_reasoning_is_not_a_successful_answer(self):
         message = AIMessage(content="", additional_kwargs={"reasoning_content": "private reasoning"},
@@ -84,7 +85,7 @@ class ContextGraphTests(unittest.IsolatedAsyncioTestCase):
                 for messages in _CALLS:
                     for message in messages:
                         if isinstance(message, ToolMessage):
-                            self.assertLessEqual(len(str(message.content)), MAX_TOOL_RESULT_CHARS)
+                            self.assertLessEqual(estimate(str(message.content)), 3000)
                 saved = await agent.aget_state(config)
                 files = saved.values["files"]
                 self.assertTrue(any(v.get("content") == body for v in files.values()))

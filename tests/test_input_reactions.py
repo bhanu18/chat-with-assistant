@@ -1,13 +1,29 @@
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from telegram.error import BadRequest
+from telegram.error import BadRequest, NetworkError
 
 from telegram_helpers import media, replies
 
 
 class ReplyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reaction_log_redacts_credentials_and_reports_transport_cause(self):
+        error = NetworkError("Connection reset\nhttps://example.org/bot123456:fake/send "
+                             "fake-telegram-token fake-model-token 123456:standalone")
+        error.__cause__ = ConnectionResetError()
+        message = SimpleNamespace(message_id=149, text="private message", caption=None,
+                                  set_reaction=AsyncMock(side_effect=error))
+        with patch.dict(os.environ, TELEGRAM_BOT_TOKEN="fake-telegram-token", LM_API_TOKEN="fake-model-token"), \
+                self.assertLogs(replies.logger, level="WARNING") as logs:
+            await replies.react_to_input(message)
+        line, = logs.output
+        self.assertIn("149 emoji=👍 error=NetworkError cause=ConnectionResetError reason=Connection reset", line)
+        for secret in ("private message", "fake", "example.org", "standalone", "\n"):
+            self.assertNotIn(secret, line)
+        message.set_reaction.assert_awaited_once()
+
     async def test_reaction_failure_still_sends_one_final_reply(self):
         message = SimpleNamespace(
             message_id=3, text="How does this work?", caption=None,

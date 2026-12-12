@@ -4,13 +4,22 @@ from __future__ import annotations
 
 import json
 import logging
+import time
+import uuid
+from contextvars import ContextVar
 from typing import Any
+
+import httpx
+
+from model.retries import active_metrics
+from agents.tool_sequences import matched_sequences
 
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_openai import ChatOpenAI
 
 logger = logging.getLogger(__name__)
 INVALID_TOOL_NOTE = "[An earlier tool call had invalid arguments and was not executed.]"
+_REQUEST_TRACE: ContextVar[tuple[str, float] | None] = ContextVar("model_request_trace", default=None)
 
 
 def sanitize_tool_history(payload: dict) -> dict:
@@ -19,23 +28,13 @@ def sanitize_tool_history(payload: dict) -> dict:
     This only filters already-serialized history. It never invents arguments or
     executes a repaired call. Valid calls and their reasoning remain unchanged.
     """
-    dropped_ids = set()
-    for message in payload.get("messages", []):
-        if message.get("role") != "assistant" or not message.get("tool_calls"):
+    messages = payload.get("messages", [])
+    accepted = set()
+    for index, valid, results in matched_sequences(messages, wire=True):
+        accepted.update(results)
+        message = messages[index]
+        if not message.get("tool_calls"):
             continue
-        valid = []
-        for call in message["tool_calls"]:
-            args = call.get("function", {}).get("arguments")
-            try:
-                parsed = json.loads(args) if isinstance(args, str) else args
-                is_valid = isinstance(parsed, dict)
-            except (TypeError, ValueError):
-                is_valid = False
-            if is_valid:
-                valid.append(call)
-            else:
-                if call.get("id"):
-                    dropped_ids.add(call["id"])
         if len(valid) == len(message["tool_calls"]):
             continue
         logger.warning("Omitted %d invalid historical tool call(s)", len(message["tool_calls"]) - len(valid))
@@ -48,9 +47,8 @@ def sanitize_tool_history(payload: dict) -> dict:
             message["content"] = [*content, {"type": "text", "text": INVALID_TOOL_NOTE}]
         else:
             message["content"] = ((content or "") + "\n" + INVALID_TOOL_NOTE).strip()
-    if dropped_ids:
-        payload["messages"] = [m for m in payload["messages"]
-                               if not (m.get("role") == "tool" and m.get("tool_call_id") in dropped_ids)]
+    if "messages" in payload:
+        payload["messages"] = [m for i, m in enumerate(messages) if m.get("role") != "tool" or i in accepted]
     return payload
 
 
@@ -146,7 +144,43 @@ def echo_reasoning(client: ChatOpenAI, payload: dict, incoming: Any) -> dict:
 
 def client(**kwargs: Any) -> ChatOpenAI:
     """OpenAI client for LM Studio that keeps ``reasoning_content`` on tool turns."""
+    policy = kwargs.pop("context_config", None)
+    counter = None
+    if policy is not None:
+        from agents.token_budget import TokenCounter, dump
+        counter = TokenCounter(policy, str(kwargs.get("base_url", "")), str(kwargs.get("api_key", "")))
+
+        async def before_send(request: httpx.Request) -> None:
+            if request.url.path.endswith("/chat/completions"):
+                payload = json.loads(request.content)
+                count = await counter.count(payload)
+                counter.validate(payload, count)
+                if turn := active_metrics.get():
+                    turn.inference_calls += 1
+                request.extensions["context_started"] = time.monotonic()
+                request.extensions["context_request_id"] = uuid.uuid4().hex
+                _REQUEST_TRACE.set((request.extensions["context_request_id"], request.extensions["context_started"]))
+                logger.info("%s", dump({"request_id": request.extensions["context_request_id"],
+                            "stage": "serialized_preflight", "prompt_tokens": count.tokens, "count_method": count.method}))
+
+        def before_send_sync(request: httpx.Request) -> None:
+            if request.url.path.endswith("/chat/completions"):
+                payload = json.loads(request.content)
+                count = counter.count_sync(payload)
+                counter.validate(payload, count)
+                if turn := active_metrics.get():
+                    turn.inference_calls += 1
+                request.extensions["context_started"] = time.monotonic()
+                request.extensions["context_request_id"] = uuid.uuid4().hex
+                _REQUEST_TRACE.set((request.extensions["context_request_id"], request.extensions["context_started"]))
+                logger.info("%s", dump({"request_id": request.extensions["context_request_id"],
+                            "stage": "serialized_preflight", "prompt_tokens": count.tokens, "count_method": count.method}))
+
+        kwargs["http_async_client"] = httpx.AsyncClient(event_hooks={"request": [before_send]})
+        kwargs["http_client"] = httpx.Client(event_hooks={"request": [before_send_sync]})
     client = ChatOpenAI(**kwargs)
+    if counter is not None:
+        object.__setattr__(client, "_context_counter", counter)
     request_payload = client._get_request_payload
 
     def convert_chunk(
@@ -166,7 +200,19 @@ def client(**kwargs: Any) -> ChatOpenAI:
         return sanitize_tool_history(echo_reasoning(client, payload, incoming))
 
     def create_chat_result(response: Any, generation_info: dict | None = None) -> Any:
-        return keep_reasoning_result(client, response, generation_info)
+        result = keep_reasoning_result(client, response, generation_info)
+        if policy is not None:
+            raw = response if isinstance(response, dict) else response.model_dump()
+            usage = raw.get("usage") or {}
+            timings = raw.get("timings") or {}
+            trace = _REQUEST_TRACE.get()
+            logger.info("%s", dump({"stage": "inference_usage", "request_id": trace[0] if trace else None,
+                        "inference_ms": round((time.monotonic() - trace[1]) * 1000) if trace else None,
+                        "prompt_tokens": usage.get("prompt_tokens"),
+                        "completion_tokens": usage.get("completion_tokens"),
+                        "prompt_tokens_per_second": timings.get("prompt_per_second"),
+                        "generation_tokens_per_second": timings.get("predicted_per_second")}))
+        return result
 
     object.__setattr__(client, "_convert_chunk_to_generation_chunk", convert_chunk)
     object.__setattr__(client, "_get_request_payload", get_request_payload)

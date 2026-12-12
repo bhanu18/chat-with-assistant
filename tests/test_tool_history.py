@@ -5,12 +5,13 @@ import unittest
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from agents.agent import prepare_model_state
+from agents.history import HistoryCompactor
+from configs.context import ContextConfig
 from agents.model_client import INVALID_TOOL_NOTE, client, sanitize_tool_history
 
 
 class ToolHistoryTests(unittest.TestCase):
-    def test_checkpoint_repair_preserves_valid_calls_and_reasoning(self):
+    def test_request_repair_preserves_valid_calls_and_original_history(self):
         original = AIMessage(
             id="assistant-1", content="draft", additional_kwargs={"reasoning_content": "reasoning"},
             tool_calls=[{"name": "read_file", "args": {"file_path": "/ok"}, "id": "good"}],
@@ -18,16 +19,17 @@ class ToolHistoryTests(unittest.TestCase):
         )
         state = {"messages": [original, ToolMessage(content="ok", tool_call_id="good"),
                               ToolMessage(content="failed", tool_call_id="bad")]}
-        update = prepare_model_state(state)
-        repaired = update["messages"][1]
+        history = HistoryCompactor(ContextConfig())
+        prepared = history.sanitize_historical_messages(state["messages"])
+        repaired = prepared[0]
         self.assertEqual(repaired.id, original.id)
         self.assertEqual(repaired.tool_calls, original.tool_calls)
         self.assertEqual(repaired.additional_kwargs["reasoning_content"], "reasoning")
         self.assertEqual(repaired.invalid_tool_calls, [])
-        self.assertIn(INVALID_TOOL_NOTE, repaired.content)
-        self.assertEqual(update["messages"][-1].tool_call_id, "good")
+        self.assertIn("Invalid earlier tool arguments", repaired.content)
+        self.assertEqual(prepared[-1].tool_call_id, "good")
         self.assertTrue(original.invalid_tool_calls)
-        self.assertIsNone(prepare_model_state({"messages": update["messages"][1:]}))
+        self.assertEqual(history.sanitize_historical_messages(prepared), prepared)
 
     def test_actual_client_serialization_omits_unclosed_json(self):
         model = client(model="test", api_key="unused", base_url="http://127.0.0.1:8080/v1", use_responses_api=False)
