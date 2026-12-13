@@ -14,9 +14,20 @@ from agents.model_client import client
 from agents.reply import checkpoint_serializer
 from configs.context import ContextConfig
 from logger.tool_log import configure_tool_log, log_call
-from scripts.export_postman import MESSAGE
 from tools.code import async_run_code, configure_sandbox
 from tools.common import json_tool
+
+MESSAGE = "\r\n".join([
+    "The Silent Ferryman’s Ledger",
+    "Four travelers—Nadia, Omar, Priya, and Quentin—need to cross a river at night using one boat that holds at most two people. They have one lantern, which must be carried on every crossing (both ways).",
+    "Each person rows at a fixed maximum speed, and when two people cross together, the boat moves at the speed of the slower person:",
+    "Nadia: 1 minute", "Omar: 2 minutes", "Priya: 5 minutes", "Quentin: 10 minutes",
+    "The Twist: The ferryman charges 1 silver coin per minute spent on the water, except whenever Nadia is in the boat, the ferryman waives 1 minute of the crossing time (minimum 0 minutes). Every traveler starts on the left bank, and all four must reach the right bank.",
+    "Questions:",
+    "What is the minimum total number of coins required to get everyone across?",
+    "Write out the exact sequence of crossings (who goes, who returns, and the cost of each trip).",
+    "If Quentin refuses to ever be on either riverbank alone with Nadia (even for an instant while the boat lands), does the minimum cost change? If so, what is the new minimum?",
+])
 
 
 async def benchmark():

@@ -114,6 +114,7 @@ Runtime files live under `data/` by default:
 | `checkpoints.sqlite` | Conversation history and thread scratch state |
 | `memory.sqlite` | Durable facts and profiles per user |
 | `recent.json` | Recent message texts used for reactions |
+| `fine-tuning/<account-key>.jsonl` | Selected training pairs for one private chat, created only on explicit export |
 | `reminders.json` | Pending and completed reminders |
 | `allowed_users.json` | Access list for non-owners |
 
@@ -123,6 +124,60 @@ Tool arguments and shortened results/errors are written to `logs/tool_calls.json
 Back up the data directory when moving the bot. Redis also stores queued message content and results temporarily in its Docker volume. Telegram and enabled external lookup services receive the content needed for their operations; local model inference does not make every operation offline.
 
 `.gitignore` excludes `.env`, environment variants, `data/`, local editor settings, database files, logs, and common private-key files. Keep credentials and personal data out of source files and examples. If you change `DATA_DIR`, ensure that location is also excluded from Git. Git ignores do not remove files or author information already present in commit history.
+
+## Review and export fine-tuning examples
+
+Run the review tool from the project root on the host with the Python environment above. Use a local, private `DATA_DIR` containing the bot's trusted `checkpoints.sqlite`. The default is `./data`. The tool runs independently of Telegram, Redis, the model and the worker. It does not start training or upload examples.
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m frontend.server
+```
+
+The command starts the local server and opens the UI. Review and export examples in the browser. No Node installation or frontend build is needed.
+
+1. Choose a private chat by its masked ID in the top right. In **Recent**, change **Last 20 inputs** to any number from 1 to 100 and press Enter. Changing the window clears the current selection.
+2. Review the **Recent** pairs, newest first. Switch to **JSONL** to see exactly what one line will contain. Check permission, personal details, completeness and accuracy. Leave sensitive or context-dependent examples unchecked.
+3. Select the pairs to keep, click **Export selected**, then confirm. Each account has its own file under `DATA_DIR/fine-tuning/`. The footer shows the relative path. The tool merges selections without duplicating identical pairs. No future turns are automatically included.
+4. **Saved** shows the file contents. Select rows and confirm **Remove selected** to remove them from the file. Removing the last row leaves an empty file. Chat history is unchanged. Use refresh for new turns and reload the tab for new chats. Close the tab and press Ctrl+C in the terminal when done.
+
+The server binds only to `127.0.0.1` on a temporary port and requires a session key. Use a trusted browser profile. The UI is for the local operator with access to the database. Account separation groups examples by private chat and does not provide separate logins.
+
+### Terminal review and export
+
+From the project root, run `python -m scripts.finetune` for help. This CLI works independently of the browser server.
+
+```powershell
+python -m scripts.finetune --list
+$account = 'replace-with-account-key'
+python -m scripts.finetune --account $account --limit 40
+python -m scripts.finetune --account $account --limit 40 --export example-key-1 example-key-2
+```
+
+Copy the account key from the masked list. The preview prints eligible pairs newest first. Check each pair for permission, privacy and accuracy, then replace the example keys with the ones you approved. Keep the same limit for preview and export. Only `--export` writes to the account's JSONL file. Avoid previewing private chats in a shared terminal.
+
+### Frontend architecture
+
+`frontend/server.py` launches FastAPI with Uvicorn, serves the three public assets and checks the host, origin and session for API requests. The server can start without a conversation database. `frontend/api/finetune.py` handles `POST /api/finetune` and loads the exporter in `scripts/finetune/` on demand.
+
+Register additional FastAPI routers in `create_app` under their own `/api/` paths. Future Google connections should be scoped to each Telegram user. A masked chat key selects a dataset and does not verify who owns a Telegram account. Google sign-in is not implemented yet.
+
+### Inspect the saved file
+
+Open **Saved**, choose an example and switch to **JSONL** to inspect its saved row. To review the entire file, open the path shown in the footer under `DATA_DIR` in a local text editor.
+
+Each UTF-8 line contains one standalone user/assistant pair. Embedded line breaks are escaped.
+
+```json
+{"messages":[{"role":"user","content":"What is a haiku?"},{"role":"assistant","content":"A short form of Japanese poetry."}]}
+```
+
+### Source and privacy limits
+
+The exporter opens SQLite read-only and reconstructs the latest root checkpoint from snapshots and committed message writes. The reaction cache in `recent.json` omits roles, collapses whitespace and truncates messages. The exporter uses positive numeric Telegram chat threads only, skips groups, and pairs each plain user input with its own final text or successfully acknowledged `TelegramReply`. Structured replies use the bot's renderer. Checkpoints record generated replies before Telegram delivery and its length limit, so they cannot prove what the recipient saw.
+
+The exporter omits system messages, tool output, reasoning metadata, summaries, attachments, forwarded or quoted prompts, reactions, incomplete turns and message identifiers. It rejects entire pairs containing configured secrets or common patterns for credentials, contact details, IDs, links and other private information. Filters can miss names, addresses and indirect identifiers, and may exclude useful text such as long numbers. **Review every pair manually.** The account key in the filename is a stable pseudonym, not a guarantee of anonymity. Keep exports and backups private and outside version control.
 
 ## Optional configuration
 

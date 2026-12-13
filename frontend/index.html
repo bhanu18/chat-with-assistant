@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Training examples · Dataset studio</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2"/></symbol>
+  <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
+  <symbol id="star" viewBox="0 0 24 24"><path d="M10 4q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9ZM19 2v6m-3-3h6"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+  <symbol id="reload" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-2 8m2-14v6h-6"/></symbol>
+  <symbol id="find" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"/></symbol>
+</svg>
+<header><div class="wrap bar">
+  <span class="brand"><svg><use href="#stack"/></svg></span><strong>Dataset studio</strong>
+  <span class="local"><svg><use href="#lock"/></svg>Local only</span>
+  <label class="picker"><svg><use href="#user"/></svg>
+    <select id="account" aria-label="Telegram account"></select><svg><use href="#down"/></svg>
+  </label>
+</div></header>
+<main class="wrap">
+  <div class="heading">
+    <div><h1>Training examples</h1>
+      <p>Review Telegram conversations and choose which pairs to save for fine-tuning.</p>
+    </div>
+    <button id="action" class="primary" disabled><svg><use id="actionIcon" href="#save"/></svg>
+      <span id="actionLabel">Export selected</span><span id="count">0</span>
+    </button>
+  </div>
+  <div class="toolbar">
+    <button id="recent" aria-pressed="true">Recent <span>0</span></button>
+    <button id="saved" aria-pressed="false">Saved <span>0</span></button>
+    <label id="scope">Last <input id="limit" type="number" min="1" max="100" value="20"
+      required aria-label="Number of recent inputs"> inputs</label>
+    <button id="refresh" title="Refresh examples" aria-label="Refresh examples"><svg><use href="#reload"/></svg></button>
+  </div>
+  <div id="status" role="status" hidden></div>
+  <section class="workspace" aria-label="Review examples">
+    <aside>
+      <label class="search"><svg><use href="#find"/></svg>
+        <input id="search" type="search" placeholder="Search examples" aria-label="Search examples" autocomplete="off">
+      </label>
+      <div id="list"></div>
+    </aside>
+    <article>
+      <div class="detailHead">
+        <div class="switch">
+          <button id="chat" aria-pressed="true">Conversation</button>
+          <button id="json" aria-pressed="false">JSONL</button>
+        </div>
+        <span id="position"></span>
+        <button id="prev" aria-label="Previous example"><svg><use href="#down"/></svg></button>
+        <button id="next" aria-label="Next example"><svg><use href="#down"/></svg></button>
+      </div>
+      <div id="content" tabindex="0">
+        <div id="empty">Loading examples…</div>
+        <div id="pair" hidden>
+          <section><span class="avatar"><svg><use href="#user"/></svg></span>
+            <div><h2>User</h2><p id="question" dir="auto"></p></div></section>
+          <section><span class="avatar green"><svg><use href="#star"/></svg></span>
+            <div><h2>Assistant</h2><p id="answer" dir="auto"></p></div></section>
+        </div>
+        <pre id="raw" hidden></pre>
+      </div>
+      <div class="detailFoot">
+        <label><input id="select" type="checkbox"> Select example</label>
+        <button id="clear">Clear selection</button>
+      </div>
+    </article>
+  </section>
+  <footer><svg><use href="#shield"/></svg>
+    <span>Privacy filters are on. Check each pair for names, private details and accuracy.</span>
+    <code id="file"></code>
+  </footer>
+</main>
+<dialog id="confirm">
+  <h2 id="prompt"></h2><p id="explain"></p>
+  <div><button id="cancel">Cancel</button><button id="commit" class="primary"></button></div>
+</dialog>
+</body>
+</html>

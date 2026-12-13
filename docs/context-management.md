@@ -130,8 +130,6 @@ Created: `agents/context_manager.py`, `agents/history.py`, `agents/token_budget.
 
 Updated: `agents/agent.py`, `agents/model_client.py`, `configs/settings.py`, `workers/queue.py`, `tools/firecrawl.py`, `tools/reminders.py`, `tools/turn.py`, `requirements.txt`, `.env.example`, `README.md`, `AGENTS.md`, `docs/architecture.md`, `skills/tools-usage/SKILL.md`, `tests/test_context_limits.py`, `tests/test_tool_history.py`, and `tests/test_memory.py`.
 
-The pre-existing `scripts/export_postman.py` now captures requests through `ContextManager`, retaining saved summaries while bypassing new summary calls and inference. Regression tests in `tests/test_export_postman.py` verify capture and restoration of temporary overrides. The real `.env`, private fixture, durable memory, and production checkpoint databases were not rewritten.
-
 ## Migration and operations
 
 - No database schema migration or data wipe is required. Added checkpoint fields have defaults, and existing summary events remain readable. Previously truncated or replaced historical content cannot be reconstructed automatically.
