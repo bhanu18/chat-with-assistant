@@ -478,6 +478,9 @@ class TrajectoryExportTests(unittest.TestCase):
             HumanMessage("Query"), *search_turn(result="https://example.test/page?id=42&name=tea"),
             HumanMessage("Route"), *search_turn(result="https://example.test/home/about"),
             HumanMessage("Dated"), *search_turn(result="https://news.example.test/2026-12-27/story"),
+            HumanMessage("Nested"), *search_turn(result="https://example.test/redirect?url=https://news.example.test/story"),
+            HumanMessage("Drive"), *search_turn(result="https://example.test/open?file=C:/Users/bhanu/notes.txt"),
+            HumanMessage("Login"), *search_turn(result="https://example.test/redirect?url=https://user:pass@localhost/login"),
             HumanMessage("Mail me"), *search_turn(result="Write to person@example.test"),
             HumanMessage("Mail URL"), *search_turn(result="https://example.test/?email=person@example.test"),
             HumanMessage("Login URL"), *search_turn(result="https://user:secretpass@example.test/path"),
@@ -491,7 +494,7 @@ class TrajectoryExportTests(unittest.TestCase):
         exporter = Exporter(self.folder, 0, export_format="trajectory", eval_split=0)
         account, = exporter.labels()
         preview = exporter.review_trajectories(account)
-        self.assertEqual(len(preview["recent"]), 6)
+        self.assertEqual(len(preview["recent"]), 7)
         contents = [json.loads(line)["messages"] for line in preview["recent"].values()]
         tool_text = " ".join(message["content"] for messages in contents
                              for message in messages if message["role"] == "tool")
@@ -501,7 +504,8 @@ class TrajectoryExportTests(unittest.TestCase):
         self.assertIn("https://example.test/page?id=42&name=tea", tool_text)
         self.assertIn("https://example.test/home/about", tool_text)
         self.assertIn("https://news.example.test/2026-12-27/story", tool_text)
-        self.assertGreaterEqual(preview["skipped_private"], 7)
+        self.assertIn("https://example.test/redirect?url=https://news.example.test/story", tool_text)
+        self.assertGreaterEqual(preview["skipped_private"], 9)
 
     def test_deterministic_split_and_output_layout(self):
         history = []

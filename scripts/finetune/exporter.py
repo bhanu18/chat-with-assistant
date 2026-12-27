@@ -79,7 +79,7 @@ _SENSITIVE_URL = re.compile(r"""
     | [a-z0-9_]+_(?:token|password|secret|key)\b | \b(?:auth|token|pwd)\s+\S{4,}
     | (?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|lsv2_|AKIA|eyJ)[\w.-]{5,}
     | -----BEGIN | (?:\+\d(?:[\s().-]*\d){6,}|\b(?:\d[\s().-]*){9,}\d\b)
-    | \b(?:\d{1,3}\.){3}\d{1,3}\b
+    | \b(?:\d{1,3}\.){3}\d{1,3}\b | [a-z]:[\\/]
     | \b(?:user|chat|telegram|account|session)[ _-]*id\b
     | \b(?:address|phone|email|dob)\s*["']?\s*[:=]
     | </?(?:think|analysis|reasoning|tool_call|tool_response)\b | reasoning_content | data:\S*;base64
@@ -109,12 +109,22 @@ def _private(value: str, protected: set[str]) -> bool:
     return bool(_SENSITIVE.search(text)) or any(s in value or s in text for s in protected)
 
 
-def _private_url(url: str, protected: set[str]) -> bool:
+def _check_url(url: str, protected: set[str]) -> bool:
     text = _normalize(url)
-    body = re.sub(r"^https?://", "", text, flags=re.I)
-    authority = body.split("/", 1)[0]
-    return bool("@" in authority or _EMAIL.search(body) or _SENSITIVE_URL.search(body)
+    body = re.sub(r"^https?://", "", text, count=1, flags=re.I)
+    authority = re.split(r"[/?#]", body, maxsplit=1)[0]
+    scanned = re.sub(r"https?://", "", body, flags=re.I)
+    return bool("@" in authority or _EMAIL.search(body) or _SENSITIVE_URL.search(scanned)
                 or any(s in url or s in text for s in protected))
+
+
+def _private_url(url: str, protected: set[str]) -> bool:
+    if _check_url(url, protected):
+        return True
+    text = _normalize(url)
+    scheme = text.lower().find("://")
+    nested = text[scheme + 3:] if scheme >= 0 else text
+    return any(_check_url(match.group(0), protected) for match in _HTTP_URL.finditer(nested))
 
 
 def _private_tool(value: str, protected: set[str]) -> bool:
