@@ -109,18 +109,11 @@ def _private(value: str, protected: set[str]) -> bool:
     return bool(_SENSITIVE.search(text)) or any(s in value or s in text for s in protected)
 
 
-_AT_HOST = re.compile(
-    r"@(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|[A-Za-z0-9.-]+\.[A-Za-z]{2,})(?::\d+)?$",
-    re.I,
-)
-
-
 def _has_userinfo(url: str) -> bool:
     body = re.sub(r"^https?://", "", url, count=1, flags=re.I)
     prefix = _normalize(body.split("/", 1)[0])
-    authority = re.split(r"[?#]", prefix, maxsplit=1)[0]
-    # Query or fragment handles stay allowed; @host after a decoded ? is still userinfo.
-    return "@" in authority or bool(_AT_HOST.search(prefix))
+    # Handles are introduced by ?, #, =, or &. Any other @ before the path is userinfo.
+    return any(index == 0 or prefix[index - 1] not in "?#=&" for index, char in enumerate(prefix) if char == "@")
 
 
 def _check_url(url: str, protected: set[str]) -> bool:

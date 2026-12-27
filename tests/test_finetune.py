@@ -485,6 +485,8 @@ class TrajectoryExportTests(unittest.TestCase):
             HumanMessage("Encoded"), *search_turn(result="https://user%3Fpass@localhost/login"),
             HumanMessage("Compat"), *search_turn(
                 result="https://example.test/r?u=https%3A%2F%2Fuser%3Fpass%40localhost%2Flogin"),
+            HumanMessage("Query login"), *search_turn(result="https://user%3Fpass@localhost?x=1"),
+            HumanMessage("Intranet"), *search_turn(result="https://user%3Fpass@intranet/login"),
             HumanMessage("Mail me"), *search_turn(result="Write to person@example.test"),
             HumanMessage("Mail URL"), *search_turn(result="https://example.test/?email=person@example.test"),
             HumanMessage("Login URL"), *search_turn(result="https://user:secretpass@example.test/path"),
@@ -510,7 +512,7 @@ class TrajectoryExportTests(unittest.TestCase):
         self.assertIn("https://example.test/home/about", tool_text)
         self.assertIn("https://news.example.test/2026-12-27/story", tool_text)
         self.assertIn("https://example.test/redirect?url=https://news.example.test/story", tool_text)
-        self.assertGreaterEqual(preview["skipped_private"], 11)
+        self.assertGreaterEqual(preview["skipped_private"], 13)
 
     def test_deterministic_split_and_output_layout(self):
         history = []
