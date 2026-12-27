@@ -70,20 +70,21 @@ _SENSITIVE_TOOL = re.compile(r"""
     | </?(?:think|analysis|reasoning|tool_call|tool_response)\b | reasoning_content | data:\S*;base64
 """, re.I | re.X)
 
-# Scan URL internals for secrets and PII, while allowing ordinary hosts, www, and numeric IDs.
+# Scan URL internals for secrets and PII, while allowing ordinary hosts, handles, dates, and query fields.
 _SENSITIVE_URL = re.compile(r"""
-    @ | \b(?:t\.me/|telegram\.me/)
+    \b(?:t\.me/|telegram\.me/)
     | \b(?:bearer|authorization|password|passwd|passphrase|secret|credentials?|cookie|otp)\b
     | (?:api|private|access|session|auth|bot|client|lm|refresh)[ _-]*(?:key|token|secret)
     | \b(?:token|pin|pwd|key|login|username)\s*["']?\s*(?:[:=]|\bis\b)
     | [a-z0-9_]+_(?:token|password|secret|key)\b | \b(?:auth|token|pwd)\s+\S{4,}
     | (?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|lsv2_|AKIA|eyJ)[\w.-]{5,}
-    | -----BEGIN | (?:\+\d(?:[\s().-]*\d){6,}|\b\d{1,4}(?:[\s().-]+\d{1,4}){2,}\b)
-    | \b(?:\d{1,3}\.){3}\d{1,3}\b | \b(?:[0-9a-f]{1,4}:){3}
-    | (?:[a-z]:[\\/]|/(?:users|home)/) | \b(?:user|chat|telegram|account|session)[ _-]*id\b
-    | \b(?:name|address|username|phone|email|dob|location|id)\s*["']?\s*[:=]
+    | -----BEGIN | (?:\+\d(?:[\s().-]*\d){6,}|\b(?:\d[\s().-]*){9,}\d\b)
+    | \b(?:\d{1,3}\.){3}\d{1,3}\b
+    | \b(?:user|chat|telegram|account|session)[ _-]*id\b
+    | \b(?:address|phone|email|dob)\s*["']?\s*[:=]
     | </?(?:think|analysis|reasoning|tool_call|tool_response)\b | reasoning_content | data:\S*;base64
 """, re.I | re.X)
+_EMAIL = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.I)
 
 _HTTP_URL = re.compile(r"https?://[^\s\"'<>]+", re.I)
 _URL_TOOLS = frozenset({
@@ -111,7 +112,9 @@ def _private(value: str, protected: set[str]) -> bool:
 def _private_url(url: str, protected: set[str]) -> bool:
     text = _normalize(url)
     body = re.sub(r"^https?://", "", text, flags=re.I)
-    return bool(_SENSITIVE_URL.search(body) or any(s in url or s in text for s in protected))
+    authority = body.split("/", 1)[0]
+    return bool("@" in authority or _EMAIL.search(body) or _SENSITIVE_URL.search(body)
+                or any(s in url or s in text for s in protected))
 
 
 def _private_tool(value: str, protected: set[str]) -> bool:

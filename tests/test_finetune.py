@@ -474,6 +474,10 @@ class TrajectoryExportTests(unittest.TestCase):
         history = [
             HumanMessage("Find tea"), *search_turn(),
             HumanMessage("News"), *search_turn(result="See https://www.example.test/news/world-1234567"),
+            HumanMessage("Handle"), *search_turn(result="https://medium.com/@author/some-post"),
+            HumanMessage("Query"), *search_turn(result="https://example.test/page?id=42&name=tea"),
+            HumanMessage("Route"), *search_turn(result="https://example.test/home/about"),
+            HumanMessage("Dated"), *search_turn(result="https://news.example.test/2026-12-27/story"),
             HumanMessage("Mail me"), *search_turn(result="Write to person@example.test"),
             HumanMessage("Mail URL"), *search_turn(result="https://example.test/?email=person@example.test"),
             HumanMessage("Login URL"), *search_turn(result="https://user:secretpass@example.test/path"),
@@ -487,12 +491,16 @@ class TrajectoryExportTests(unittest.TestCase):
         exporter = Exporter(self.folder, 0, export_format="trajectory", eval_split=0)
         account, = exporter.labels()
         preview = exporter.review_trajectories(account)
-        self.assertEqual(len(preview["recent"]), 2)
+        self.assertEqual(len(preview["recent"]), 6)
         contents = [json.loads(line)["messages"] for line in preview["recent"].values()]
         tool_text = " ".join(message["content"] for messages in contents
                              for message in messages if message["role"] == "tool")
         self.assertIn("https://example.test/tea", tool_text)
         self.assertIn("https://www.example.test/news/world-1234567", tool_text)
+        self.assertIn("https://medium.com/@author/some-post", tool_text)
+        self.assertIn("https://example.test/page?id=42&name=tea", tool_text)
+        self.assertIn("https://example.test/home/about", tool_text)
+        self.assertIn("https://news.example.test/2026-12-27/story", tool_text)
         self.assertGreaterEqual(preview["skipped_private"], 7)
 
     def test_deterministic_split_and_output_layout(self):
