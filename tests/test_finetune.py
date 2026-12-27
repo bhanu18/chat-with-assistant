@@ -18,7 +18,7 @@ from agents.reply import checkpoint_serializer
 from frontend.server import create_app, launch
 from scripts.finetune.__main__ import main as cli
 from scripts.finetune.exporter import Exporter, ReviewError
-from scripts.finetune.history import recent_pairs
+from scripts.finetune.history import TRUNCATION_MARKER, recent_pairs, recent_trajectories
 
 
 def pair(question="What is a haiku?", answer="A short poem."):
@@ -355,3 +355,215 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(len(run.call_args.kwargs["sockets"]), 1)
             exporter.assert_not_called()
         self.assertFalse(self.db.exists())
+
+
+def reply_turn(text="A short poem.", call_id="reply"):
+    args = {"blocks": [{"text": text}]}
+    return [
+        AIMessage("", tool_calls=[{"name": "TelegramReply", "args": args, "id": call_id}]),
+        ToolMessage("acknowledged", name="TelegramReply", tool_call_id=call_id),
+    ]
+
+
+def search_turn(query="tea shops", result="Open daily. https://example.test/tea", call_id="search"):
+    return [
+        AIMessage("", tool_calls=[{"name": "web_search", "args": {"query": query}, "id": call_id}]),
+        ToolMessage(result, name="web_search", tool_call_id=call_id),
+        *reply_turn("Try the corner shop."),
+    ]
+
+
+class TrajectoryHistoryTests(unittest.TestCase):
+    def test_keeps_raw_telegram_reply_and_intermediate_tools(self):
+        history = [
+            HumanMessage("Find tea"), *search_turn(),
+            HumanMessage("Short poem"), *reply_turn(),
+            HumanMessage("Plain"), AIMessage("Just text."),
+        ]
+        extracted = recent_trajectories(history, 20)
+        self.assertEqual([question for question, _, _ in extracted], ["Find tea", "Short poem", "Plain"])
+        search, direct, plain = extracted
+        self.assertEqual(search[2], ["web_search", "TelegramReply"])
+        self.assertEqual([message["role"] for message in search[1]], ["assistant", "tool", "assistant"])
+        self.assertEqual(search[1][0]["tool_calls"][0]["function"]["name"], "web_search")
+        self.assertEqual(search[1][1]["content"], "Open daily. https://example.test/tea")
+        reply = search[1][-1]["tool_calls"][0]["function"]
+        self.assertEqual(reply["name"], "TelegramReply")
+        self.assertIn("Try the corner shop.", reply["arguments"])
+        self.assertNotIn("•", reply["arguments"])
+        self.assertEqual(direct[1][-1]["tool_calls"][0]["function"]["name"], "TelegramReply")
+        self.assertEqual(plain[1], [{"role": "assistant", "content": "Just text."}])
+        self.assertEqual(recent_pairs(history, 20)[1], ("Short poem", "A short poem."))
+
+    def test_excludes_invalid_failed_mismatched_and_incomplete_tools(self):
+        invalid = search_turn()
+        invalid[0].invalid_tool_calls = [{"name": "web_search", "args": "{", "id": "bad"}]
+        failed = search_turn()
+        failed[1].status = "error"
+        mismatched = search_turn()
+        mismatched[1].tool_call_id = "other"
+        history = [
+            HumanMessage("invalid"), *invalid,
+            HumanMessage("failed"), *failed,
+            HumanMessage("mismatch"), *mismatched,
+            HumanMessage("pending"), *search_turn()[:-1],
+            HumanMessage("cut off"), AIMessage("partial", response_metadata={"finish_reason": "length"}),
+            HumanMessage("kept"), *reply_turn("Visible"),
+        ]
+        extracted = recent_trajectories(history, 20)
+        self.assertEqual([question for question, _, _ in extracted], ["kept"])
+
+    def test_trims_bulky_tool_output_and_limit_zero_keeps_every_turn(self):
+        bulky = "A" * 900
+        history = []
+        for index in range(3):
+            history.extend([HumanMessage(f"Query {index}"), *search_turn(result=bulky, call_id=f"s{index}")])
+        trimmed = recent_trajectories(history, 0, 800)
+        self.assertEqual(len(trimmed), 3)
+        content = trimmed[0][1][1]["content"]
+        self.assertTrue(content.endswith(TRUNCATION_MARKER))
+        self.assertEqual(content[:800], "A" * 800)
+        self.assertEqual(len(recent_trajectories(history, 2, 800)), 2)
+        untouched = recent_trajectories(
+            [HumanMessage("Query"), *search_turn(result="short https://example.test")], 0, 800)
+        self.assertEqual(untouched[0][1][1]["content"], "short https://example.test")
+
+
+class TrajectoryExportTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.db = self.folder / "checkpoints.sqlite"
+        self.pairs = self.folder / "fine-tuning"
+        self.trajectories = self.pairs / "trajectories"
+
+    def seed(self, thread, history):
+        with SqliteSaver.from_conn_string(str(self.db)) as saver:
+            saver.serde = checkpoint_serializer()
+            checkpoint = empty_checkpoint()
+            checkpoint["channel_values"]["messages"] = history
+            return saver.put({"configurable": {"thread_id": thread, "checkpoint_ns": ""}},
+                             checkpoint, {}, {})
+
+    def test_pairs_export_stays_unchanged_when_trajectories_are_written(self):
+        self.seed("10001", pair())
+        pairs = Exporter(self.folder)
+        account, = pairs.labels()
+        key, = pairs.review(account)["recent"]
+        saved = pairs.review(account, "export", [key])
+        pair_path = self.folder / saved["file"]
+        before = pair_path.read_bytes()
+        self.seed("10001", pair() + [HumanMessage("Find tea"), *search_turn()])
+        exporter = Exporter(self.folder, 0, export_format="trajectory", eval_split=0)
+        exporter.review_trajectories(account, "export", export_all=True)
+        self.assertEqual(pair_path.read_bytes(), before)
+        self.assertEqual(json.loads(before), {"messages": [
+            {"role": "user", "content": "What is a haiku?"},
+            {"role": "assistant", "content": "A short poem."},
+        ]})
+        line = (self.trajectories / f"{account}.jsonl").read_text(encoding="utf-8").splitlines()[-1]
+        record = json.loads(line)
+        self.assertEqual(record["messages"][0]["role"], "system")
+        self.assertIn("TelegramReply", record["messages"][0]["content"])
+        self.assertEqual(record["messages"][-1]["tool_calls"][0]["function"]["name"], "TelegramReply")
+        self.assertTrue(any(tool["function"]["name"] == "web_search" for tool in record["tools"]))
+        self.assertTrue(any(tool["function"]["name"] == "TelegramReply" for tool in record["tools"]))
+
+    def test_allows_https_in_tool_messages_and_blocks_secrets(self):
+        history = [
+            HumanMessage("Find tea"), *search_turn(),
+            HumanMessage("News"), *search_turn(result="See https://www.example.test/news/world-1234567"),
+            HumanMessage("Handle"), *search_turn(result="https://medium.com/@author/some-post"),
+            HumanMessage("Query handle"), *search_turn(result="https://example.test?user=@author"),
+            HumanMessage("Query"), *search_turn(result="https://example.test/page?id=42&name=tea"),
+            HumanMessage("Route"), *search_turn(result="https://example.test/home/about"),
+            HumanMessage("Dated"), *search_turn(result="https://news.example.test/2026-12-27/story"),
+            HumanMessage("Nested"), *search_turn(result="https://example.test/redirect?url=https://news.example.test/story"),
+            HumanMessage("Drive"), *search_turn(result="https://example.test/open?file=C:/Users/bhanu/notes.txt"),
+            HumanMessage("Login"), *search_turn(result="https://example.test/redirect?url=https://user:pass@localhost/login"),
+            HumanMessage("Encoded"), *search_turn(result="https://user%3Fpass@localhost/login"),
+            HumanMessage("Compat"), *search_turn(
+                result="https://example.test/r?u=https%3A%2F%2Fuser%3Fpass%40localhost%2Flogin"),
+            HumanMessage("Query login"), *search_turn(result="https://user%3Fpass@localhost?x=1"),
+            HumanMessage("Intranet"), *search_turn(result="https://user%3Fpass@intranet/login"),
+            HumanMessage("Base64"), *search_turn(result="https://user:cGFzcw==@example.test/login"),
+            HumanMessage("Mail me"), *search_turn(result="Write to person@example.test"),
+            HumanMessage("Mail URL"), *search_turn(result="https://example.test/?email=person@example.test"),
+            HumanMessage("Login URL"), *search_turn(result="https://user:secretpass@example.test/path"),
+            HumanMessage("Phone URL"), *search_turn(result="https://example.test/call/+1-234-567-8901"),
+            HumanMessage("Key URL"), *search_turn(result="https://example.test/token/sk-proj-abcdefgh"),
+            HumanMessage("See https://example.test/private"), *reply_turn("Nope"),
+            HumanMessage("Token"), *search_turn(result="sk-proj-abcdefgh"),
+            HumanMessage("Path"), *search_turn(result="Saved to /home/ubuntu/secret.txt"),
+        ]
+        self.seed("10001", history)
+        exporter = Exporter(self.folder, 0, export_format="trajectory", eval_split=0)
+        account, = exporter.labels()
+        preview = exporter.review_trajectories(account)
+        self.assertEqual(len(preview["recent"]), 8)
+        contents = [json.loads(line)["messages"] for line in preview["recent"].values()]
+        tool_text = " ".join(message["content"] for messages in contents
+                             for message in messages if message["role"] == "tool")
+        self.assertIn("https://example.test/tea", tool_text)
+        self.assertIn("https://www.example.test/news/world-1234567", tool_text)
+        self.assertIn("https://medium.com/@author/some-post", tool_text)
+        self.assertIn("https://example.test?user=@author", tool_text)
+        self.assertIn("https://example.test/page?id=42&name=tea", tool_text)
+        self.assertIn("https://example.test/home/about", tool_text)
+        self.assertIn("https://news.example.test/2026-12-27/story", tool_text)
+        self.assertIn("https://example.test/redirect?url=https://news.example.test/story", tool_text)
+        self.assertGreaterEqual(preview["skipped_private"], 14)
+
+    def test_deterministic_split_and_output_layout(self):
+        history = []
+        for index in range(5):
+            history.extend([HumanMessage(f"Question {index}?"), *reply_turn(f"Answer {index}.", f"r{index}")])
+        self.seed("10001", history)
+        exporter = Exporter(self.folder, 0, export_format="trajectory", eval_split=0.2, seed=7)
+        account, = exporter.labels()
+        first = exporter.review_trajectories(account, "export", export_all=True)
+        train = self.trajectories / f"{account}.train.jsonl"
+        evaluation = self.trajectories / f"{account}.eval.jsonl"
+        self.assertTrue(train.is_file())
+        self.assertTrue(evaluation.is_file())
+        self.assertFalse((self.trajectories / f"{account}.jsonl").exists())
+        self.assertFalse((self.pairs / f"{account}.jsonl").exists())
+        train_before, eval_before = train.read_bytes(), evaluation.read_bytes()
+        self.assertEqual(len(train_before.splitlines()) + len(eval_before.splitlines()), 5)
+        self.assertEqual(len(eval_before.splitlines()), 1)
+        again = Exporter(self.folder, 0, export_format="trajectory", eval_split=0.2, seed=7)
+        again.review_trajectories(account, "export", export_all=True)
+        self.assertEqual(train.read_bytes(), train_before)
+        self.assertEqual(evaluation.read_bytes(), eval_before)
+        self.assertEqual(len(first["saved"]), 5)
+        single = Exporter(self.folder, 0, export_format="trajectory", eval_split=0, seed=7)
+        single.review_trajectories(account, "export", export_all=True)
+        self.assertTrue((self.trajectories / f"{account}.jsonl").is_file())
+        self.assertFalse(train.exists())
+        self.assertFalse(evaluation.exists())
+
+    def test_cli_trajectory_preview_hides_private_text(self):
+        self.seed("10001", [HumanMessage("Find tea"), *search_turn(),
+                            HumanMessage("Secret"), *search_turn(result="person@example.test")])
+
+        def invoke(*args):
+            with patch.dict(os.environ, {"DATA_DIR": str(self.folder)}), redirect_stdout(StringIO()) as output:
+                cli(list(args))
+            return output.getvalue()
+
+        listing = invoke("--list")
+        account = listing.split()[0]
+        preview = invoke("--account", account, "--format", "trajectory", "--limit", "0")
+        self.assertNotIn("Find tea", preview)
+        self.assertNotIn("example.test", preview)
+        self.assertNotIn("person@", preview)
+        self.assertIn("messages", preview)
+        self.assertIn("available", preview)
+        self.assertFalse(self.trajectories.exists())
+        exported = invoke("--account", account, "--format", "trajectory", "--limit", "0",
+                          "--eval-split", "0", "--export-all")
+        self.assertIn("saved in", exported)
+        saved = (self.trajectories / f"{account}.jsonl").read_text(encoding="utf-8")
+        self.assertIn("https://example.test/tea", saved)
+        self.assertNotIn("person@example.test", saved)

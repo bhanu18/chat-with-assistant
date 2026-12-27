@@ -7,12 +7,17 @@ from pathlib import Path
 import re
 import sqlite3
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+import json
+
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.channels.delta import DeltaChannel
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph.message import _messages_delta_reducer
 
 from agents.reply import TelegramReply, checkpoint_serializer, render_reply
+
+# Marker appended when a bulky tool result is shortened for the training budget.
+TRUNCATION_MARKER = "\n...[truncated]"
 
 
 class ReviewError(Exception):
@@ -102,3 +107,158 @@ def recent_pairs(history: list[BaseMessage], limit: int) -> list[tuple[str, str]
         if answer:
             pairs.append((question, answer))
     return pairs
+
+
+def _finish_reason(message: AIMessage) -> str | None:
+    return message.response_metadata.get("finish_reason") or message.response_metadata.get("normalized_finish_reason")
+
+
+def _visible_text(message: AIMessage) -> str:
+    text = message.text if isinstance(message.text, str) else ""
+    if not text and isinstance(message.content, str):
+        text = message.content
+    return text.strip()
+
+
+def _plain_args(name: str, args: object) -> dict | None:
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return None
+    if name == "TelegramReply":
+        try:
+            return TelegramReply.model_validate(args).model_dump()
+        except (TypeError, ValueError):
+            return None
+    return args if isinstance(args, dict) else None
+
+
+def _tool_text(message: ToolMessage) -> str:
+    content = message.content
+    if isinstance(content, str):
+        return content
+    return json.dumps(content, ensure_ascii=False, default=str)
+
+
+def trim_tool_output(text: str, max_chars: int) -> str:
+    if max_chars < 1:
+        raise ReviewError("Choose a positive tool-output character limit.")
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars] + TRUNCATION_MARKER
+
+
+def _openai_call(call_id: str, name: str, args: dict) -> dict:
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False, separators=(",", ":"))},
+    }
+
+
+def _eligible_question(user: HumanMessage) -> str:
+    if user.additional_kwargs.get("lc_source") or not isinstance(user.content, str):
+        return ""
+    question = user.content.strip()
+    if not question or question.startswith("/") or _WRAPPED.search(question):
+        return ""
+    return question
+
+
+def _trajectory_turn(turn: list[BaseMessage], max_tool_chars: int) -> tuple[list[dict], list[str]] | None:
+    """Return OpenAI-style messages after the user turn, plus tool names used."""
+    exported: list[dict] = []
+    used: list[str] = []
+    index = 0
+    while index < len(turn):
+        message = turn[index]
+        if isinstance(message, SystemMessage):
+            index += 1
+            continue
+        if not isinstance(message, AIMessage):
+            return None
+        if message.invalid_tool_calls:
+            return None
+        finish = _finish_reason(message)
+        calls = list(message.tool_calls or [])
+        if not calls:
+            if (finish not in (None, "stop") or message.additional_kwargs.get("tool_calls")
+                    or index != len(turn) - 1):
+                return None
+            text = _visible_text(message)
+            if not text:
+                return None
+            exported.append({"role": "assistant", "content": text})
+            return exported, used
+
+        if finish not in (None, "stop", "tool_calls"):
+            return None
+        parsed = []
+        for call in calls:
+            call_id, name = call.get("id"), call.get("name")
+            args = _plain_args(name or "", call.get("args"))
+            if not call_id or not name or args is None:
+                return None
+            parsed.append((call_id, name, args))
+
+        names = [name for _, name, _ in parsed]
+        reply_only = names == ["TelegramReply"]
+        if "TelegramReply" in names and not reply_only:
+            return None
+
+        results: dict[str, ToolMessage] = {}
+        cursor = index + 1
+        while cursor < len(turn) and isinstance(turn[cursor], ToolMessage):
+            result = turn[cursor]
+            if result.status != "success" or not result.tool_call_id or result.tool_call_id in results:
+                return None
+            results[result.tool_call_id] = result
+            cursor += 1
+        if set(results) != {call_id for call_id, _, _ in parsed}:
+            return None
+        for call_id, name, _ in parsed:
+            result = results[call_id]
+            if result.name and result.name != name:
+                return None
+
+        exported.append({
+            "role": "assistant",
+            "content": _visible_text(message),
+            "tool_calls": [_openai_call(call_id, name, args) for call_id, name, args in parsed],
+        })
+        if reply_only:
+            if cursor != len(turn):
+                return None
+            used.append("TelegramReply")
+            return exported, used
+
+        for call_id, name, _ in parsed:
+            exported.append({
+                "role": "tool",
+                "tool_call_id": call_id,
+                "name": name,
+                "content": trim_tool_output(_tool_text(results[call_id]), max_tool_chars),
+            })
+            if name not in used:
+                used.append(name)
+        index = cursor
+    return None
+
+
+def recent_trajectories(history: list[BaseMessage], limit: int,
+                        max_tool_chars: int = 800) -> list[tuple[str, list[dict], list[str]]]:
+    """Use the last N human inputs. ``limit`` 0 keeps every eligible turn."""
+    starts = [i for i, message in enumerate(history) if isinstance(message, HumanMessage)]
+    if limit:
+        starts = starts[-limit:]
+    trajectories = []
+    for start, end in zip(starts, starts[1:] + [len(history)]):
+        question = _eligible_question(history[start])
+        if not question:
+            continue
+        extracted = _trajectory_turn(history[start + 1:end], max_tool_chars)
+        if extracted:
+            body, used = extracted
+            trajectories.append((question, body, used))
+    return trajectories
