@@ -475,6 +475,7 @@ class TrajectoryExportTests(unittest.TestCase):
             HumanMessage("Find tea"), *search_turn(),
             HumanMessage("News"), *search_turn(result="See https://www.example.test/news/world-1234567"),
             HumanMessage("Handle"), *search_turn(result="https://medium.com/@author/some-post"),
+            HumanMessage("Query handle"), *search_turn(result="https://example.test?user=@author"),
             HumanMessage("Query"), *search_turn(result="https://example.test/page?id=42&name=tea"),
             HumanMessage("Route"), *search_turn(result="https://example.test/home/about"),
             HumanMessage("Dated"), *search_turn(result="https://news.example.test/2026-12-27/story"),
@@ -497,13 +498,14 @@ class TrajectoryExportTests(unittest.TestCase):
         exporter = Exporter(self.folder, 0, export_format="trajectory", eval_split=0)
         account, = exporter.labels()
         preview = exporter.review_trajectories(account)
-        self.assertEqual(len(preview["recent"]), 7)
+        self.assertEqual(len(preview["recent"]), 8)
         contents = [json.loads(line)["messages"] for line in preview["recent"].values()]
         tool_text = " ".join(message["content"] for messages in contents
                              for message in messages if message["role"] == "tool")
         self.assertIn("https://example.test/tea", tool_text)
         self.assertIn("https://www.example.test/news/world-1234567", tool_text)
         self.assertIn("https://medium.com/@author/some-post", tool_text)
+        self.assertIn("https://example.test?user=@author", tool_text)
         self.assertIn("https://example.test/page?id=42&name=tea", tool_text)
         self.assertIn("https://example.test/home/about", tool_text)
         self.assertIn("https://news.example.test/2026-12-27/story", tool_text)
