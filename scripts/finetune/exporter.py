@@ -109,29 +109,43 @@ def _private(value: str, protected: set[str]) -> bool:
     return bool(_SENSITIVE.search(text)) or any(s in value or s in text for s in protected)
 
 
+def _authority(url: str) -> str:
+    body = re.sub(r"^https?://", "", url, count=1, flags=re.I)
+    return re.split(r"[/?#]", body, maxsplit=1)[0]
+
+
+def _has_userinfo(url: str) -> bool:
+    authority = _authority(url)
+    return "@" in authority or "@" in unquote(authority)
+
+
 def _check_url(url: str, protected: set[str]) -> bool:
+    if _has_userinfo(url):
+        return True
     text = _normalize(url)
     body = re.sub(r"^https?://", "", text, count=1, flags=re.I)
-    authority = re.split(r"[/?#]", body, maxsplit=1)[0]
     scanned = re.sub(r"https?://", "", body, flags=re.I)
-    return bool("@" in authority or _EMAIL.search(body) or _SENSITIVE_URL.search(scanned)
+    return bool(_EMAIL.search(body) or _SENSITIVE_URL.search(scanned)
                 or any(s in url or s in text for s in protected))
 
 
 def _private_url(url: str, protected: set[str]) -> bool:
     if _check_url(url, protected):
         return True
-    text = _normalize(url)
-    scheme = text.lower().find("://")
-    nested = text[scheme + 3:] if scheme >= 0 else text
-    return any(_check_url(match.group(0), protected) for match in _HTTP_URL.finditer(nested))
+    for source in (url, _normalize(url)):
+        scheme = source.lower().find("://")
+        nested = source[scheme + 3:] if scheme >= 0 else source
+        if any(_check_url(match.group(0), protected) for match in _HTTP_URL.finditer(nested)):
+            return True
+    return False
 
 
 def _private_tool(value: str, protected: set[str]) -> bool:
     text = _normalize(value)
     if any(s in value or s in text for s in protected):
         return True
-    if any(_private_url(match.group(0), protected) for match in _HTTP_URL.finditer(text)):
+    if any(_private_url(match.group(0), protected)
+           for source in (value, text) for match in _HTTP_URL.finditer(source)):
         return True
     return bool(_SENSITIVE_TOOL.search(_HTTP_URL.sub(" ", text)))
 
