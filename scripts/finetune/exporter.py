@@ -112,7 +112,10 @@ def _private(value: str, protected: set[str]) -> bool:
 def _has_userinfo(url: str) -> bool:
     body = re.sub(r"^https?://", "", url, count=1, flags=re.I)
     prefix = _normalize(body.split("/", 1)[0])
-    # Handles are introduced by ?, #, =, or &. Any other @ before the path is userinfo.
+    authority = re.split(r"[?#]", prefix, maxsplit=1)[0]
+    if "@" in authority:
+        return True
+    # After a decoded ? or #, @ is a handle only when introduced by ?, #, =, or &.
     return any(index == 0 or prefix[index - 1] not in "?#=&" for index, char in enumerate(prefix) if char == "@")
 
 
