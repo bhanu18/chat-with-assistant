@@ -109,14 +109,11 @@ def _private(value: str, protected: set[str]) -> bool:
     return bool(_SENSITIVE.search(text)) or any(s in value or s in text for s in protected)
 
 
-def _authority(url: str) -> str:
-    body = re.sub(r"^https?://", "", url, count=1, flags=re.I)
-    return re.split(r"[/?#]", body, maxsplit=1)[0]
-
-
 def _has_userinfo(url: str) -> bool:
-    authority = _authority(url)
-    return "@" in authority or "@" in unquote(authority)
+    body = re.sub(r"^https?://", "", url, count=1, flags=re.I)
+    # Keep ? and # inside this prefix so decoded userinfo cannot hide the @.
+    hostport = body.split("/", 1)[0]
+    return "@" in hostport or "@" in _normalize(hostport)
 
 
 def _check_url(url: str, protected: set[str]) -> bool:
