@@ -115,6 +115,7 @@ Runtime files live under `data/` by default:
 | `memory.sqlite` | Durable facts and profiles per user |
 | `recent.json` | Recent message texts used for reactions |
 | `fine-tuning/<account-key>.jsonl` | Selected training pairs for one private chat, created only on explicit export |
+| `fine-tuning/trajectories/` | Tool-calling trajectory JSONL for local LoRA training, created only on explicit trajectory export |
 | `reminders.json` | Pending and completed reminders |
 | `allowed_users.json` | Access list for non-owners |
 
@@ -156,6 +157,23 @@ python -m scripts.finetune --account $account --limit 40 --export example-key-1 
 ```
 
 Copy the account key from the masked list. The preview prints eligible pairs newest first. Check each pair for permission, privacy and accuracy, then replace the example keys with the ones you approved. Keep the same limit for preview and export. Only `--export` writes to the account's JSONL file. Avoid previewing private chats in a shared terminal.
+
+`--format pairs` is the default and keeps the existing user/assistant JSONL files and review UI unchanged.
+
+### Trajectory export for local tool-calling fine-tuning
+
+Use `--format trajectory` to export complete turns: the user message, intermediate tool calls and results, and the raw final `TelegramReply` call (or a plain assistant reply). Each JSONL record includes `instruction.md` as the system message and the tool schemas used or selected for that turn. Tool results other than `TelegramReply` are trimmed to `--max-tool-chars` (default 800). `--limit 0` considers every eligible turn.
+
+Preview prints keys and counts only. Export writes under `DATA_DIR/fine-tuning/trajectories/` and never updates `fine-tuning/<account-key>.jsonl`. The default `--eval-split 0.2` writes `<account>.train.jsonl` and `<account>.eval.jsonl`; `--eval-split 0` writes a single `<account>.jsonl`. `--seed` keeps the split deterministic.
+
+```powershell
+python -m scripts.finetune --account $account --format trajectory --limit 0
+python -m scripts.finetune --account $account --format trajectory --limit 0 --export example-key-1
+python -m scripts.finetune --account $account --format trajectory --limit 0 --eval-split 0.2 --seed 7 --export-all
+python -m scripts.finetune --account $account --format trajectory --limit 0 --eval-split 0 --max-tool-chars 800 --export-all
+```
+
+Keep trajectory files private. Ordinary `https://` links are allowed in tool messages and search or scrape arguments so lookup turns are not discarded, while credentials, contact details, local paths and reasoning tags are still rejected. Examples over 2,048 estimated tokens are skipped. Review every record before training.
 
 ### Frontend architecture
 
