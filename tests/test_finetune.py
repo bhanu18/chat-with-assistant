@@ -473,7 +473,12 @@ class TrajectoryExportTests(unittest.TestCase):
     def test_allows_https_in_tool_messages_and_blocks_secrets(self):
         history = [
             HumanMessage("Find tea"), *search_turn(),
+            HumanMessage("News"), *search_turn(result="See https://www.example.test/news/world-1234567"),
             HumanMessage("Mail me"), *search_turn(result="Write to person@example.test"),
+            HumanMessage("Mail URL"), *search_turn(result="https://example.test/?email=person@example.test"),
+            HumanMessage("Login URL"), *search_turn(result="https://user:secretpass@example.test/path"),
+            HumanMessage("Phone URL"), *search_turn(result="https://example.test/call/+1-234-567-8901"),
+            HumanMessage("Key URL"), *search_turn(result="https://example.test/token/sk-proj-abcdefgh"),
             HumanMessage("See https://example.test/private"), *reply_turn("Nope"),
             HumanMessage("Token"), *search_turn(result="sk-proj-abcdefgh"),
             HumanMessage("Path"), *search_turn(result="Saved to /home/ubuntu/secret.txt"),
@@ -482,11 +487,13 @@ class TrajectoryExportTests(unittest.TestCase):
         exporter = Exporter(self.folder, 0, export_format="trajectory", eval_split=0)
         account, = exporter.labels()
         preview = exporter.review_trajectories(account)
-        self.assertEqual(len(preview["recent"]), 1)
-        record = json.loads(next(iter(preview["recent"].values())))
-        tool = next(message for message in record["messages"] if message["role"] == "tool")
-        self.assertIn("https://example.test/tea", tool["content"])
-        self.assertGreaterEqual(preview["skipped_private"], 3)
+        self.assertEqual(len(preview["recent"]), 2)
+        contents = [json.loads(line)["messages"] for line in preview["recent"].values()]
+        tool_text = " ".join(message["content"] for messages in contents
+                             for message in messages if message["role"] == "tool")
+        self.assertIn("https://example.test/tea", tool_text)
+        self.assertIn("https://www.example.test/news/world-1234567", tool_text)
+        self.assertGreaterEqual(preview["skipped_private"], 7)
 
     def test_deterministic_split_and_output_layout(self):
         history = []

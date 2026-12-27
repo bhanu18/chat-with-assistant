@@ -70,6 +70,21 @@ _SENSITIVE_TOOL = re.compile(r"""
     | </?(?:think|analysis|reasoning|tool_call|tool_response)\b | reasoning_content | data:\S*;base64
 """, re.I | re.X)
 
+# Scan URL internals for secrets and PII, while allowing ordinary hosts, www, and numeric IDs.
+_SENSITIVE_URL = re.compile(r"""
+    @ | \b(?:t\.me/|telegram\.me/)
+    | \b(?:bearer|authorization|password|passwd|passphrase|secret|credentials?|cookie|otp)\b
+    | (?:api|private|access|session|auth|bot|client|lm|refresh)[ _-]*(?:key|token|secret)
+    | \b(?:token|pin|pwd|key|login|username)\s*["']?\s*(?:[:=]|\bis\b)
+    | [a-z0-9_]+_(?:token|password|secret|key)\b | \b(?:auth|token|pwd)\s+\S{4,}
+    | (?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|lsv2_|AKIA|eyJ)[\w.-]{5,}
+    | -----BEGIN | (?:\+\d(?:[\s().-]*\d){6,}|\b\d{1,4}(?:[\s().-]+\d{1,4}){2,}\b)
+    | \b(?:\d{1,3}\.){3}\d{1,3}\b | \b(?:[0-9a-f]{1,4}:){3}
+    | (?:[a-z]:[\\/]|/(?:users|home)/) | \b(?:user|chat|telegram|account|session)[ _-]*id\b
+    | \b(?:name|address|username|phone|email|dob|location|id)\s*["']?\s*[:=]
+    | </?(?:think|analysis|reasoning|tool_call|tool_response)\b | reasoning_content | data:\S*;base64
+""", re.I | re.X)
+
 _HTTP_URL = re.compile(r"https?://[^\s\"'<>]+", re.I)
 _URL_TOOLS = frozenset({
     "web_search", "search_web", "read_web_page",
@@ -93,9 +108,19 @@ def _private(value: str, protected: set[str]) -> bool:
     return bool(_SENSITIVE.search(text)) or any(s in value or s in text for s in protected)
 
 
+def _private_url(url: str, protected: set[str]) -> bool:
+    text = _normalize(url)
+    body = re.sub(r"^https?://", "", text, flags=re.I)
+    return bool(_SENSITIVE_URL.search(body) or any(s in url or s in text for s in protected))
+
+
 def _private_tool(value: str, protected: set[str]) -> bool:
-    text = _HTTP_URL.sub(" ", _normalize(value))
-    return bool(_SENSITIVE_TOOL.search(text)) or any(s in value or s in text for s in protected)
+    text = _normalize(value)
+    if any(s in value or s in text for s in protected):
+        return True
+    if any(_private_url(match.group(0), protected) for match in _HTTP_URL.finditer(text)):
+        return True
+    return bool(_SENSITIVE_TOOL.search(_HTTP_URL.sub(" ", text)))
 
 
 def _line(question: str, answer: str) -> str:
