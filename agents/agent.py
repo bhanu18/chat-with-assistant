@@ -36,6 +36,7 @@ from configs.context import ContextConfig
 from configs import GENERATION_TIMEOUT_SEC, MAX_PREDICTION_ROUNDS
 from model import ChatContext
 from model.retries import TurnMetrics, active_metrics
+from tools.clock import today_in
 from tools.memory import PersonalMemoryBackend, memory_namespace
 from tools.profile import (
     configure_profile,
@@ -60,6 +61,7 @@ _VIDEO_NOTE = "[Video omitted from earlier in this chat.]"
 _IMAGE_KINDS = {"image", "image_url"}
 _VIDEO_KINDS = {"video", "video_url"}
 _CONTEXT_NOTE = "This Telegram chat id is {chat_id}. State every time in {timezone}."
+_DATE_NOTE = "Today is {weekday}, {date}. Call get_current_time for the exact clock time."
 
 
 class LlamaCppError(RuntimeError):
@@ -280,15 +282,24 @@ def _system_text(message: Any) -> str:
     return str(content or "")
 
 
+def chat_context_note(chat_id: Any, timezone: str) -> str:
+    """Chat id, timezone, and today's date. The date stays put for the calendar day."""
+    weekday, date = today_in(timezone)
+    return (
+        f"{_CONTEXT_NOTE.format(chat_id=chat_id, timezone=timezone)}\n"
+        f"{_DATE_NOTE.format(weekday=weekday, date=date)}"
+    )
+
+
 @dynamic_prompt
 def chat_context_prompt(request: ModelRequest) -> str:
-    """Add this Telegram chat, its timezone, and any set profile fields."""
+    """Add this Telegram chat, its timezone, today's date, and any set profile fields."""
     base = _system_text(request.system_message)
     ctx = request.runtime.context
     chat_id = getattr(ctx, "chat_id", None)
     fallback = getattr(ctx, "timezone", None) or CHAT_TIMEZONE
     timezone = prompt_timezone(fallback)
-    note = _CONTEXT_NOTE.format(chat_id=chat_id, timezone=timezone)
+    note = chat_context_note(chat_id, timezone)
     extra = profile_lines()
     if extra:
         note = f"{note}\n{extra}"

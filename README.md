@@ -100,7 +100,7 @@ Owners come from `.env` and cannot be denied with `/deny`. Other users must be a
 - Each Telegram chat has its own persistent conversation thread. Inference uses a bounded view: older conversations are summarized and old media is replaced with placeholders without rewriting the original messages.
 - Private chats share durable facts and a structured profile per Telegram user. Other chats use generic memory rules and cannot write personal memory.
 - Profiles support name, language, tone, formality, timezone, currency, units, and home place. Defaults include `Asia/Bangkok`, THB, and metric units.
-- Tools include web search, weather, reference exchange rates, optional Firecrawl tools, and restricted calculations. `run_code` uses a limited calculation interpreter; it does not execute arbitrary Python or shell commands.
+- Tools include web search, weather, reference exchange rates, the current date and time, optional Firecrawl tools, and restricted calculations. `run_code` uses a limited calculation interpreter; it does not execute arbitrary Python or shell commands. The system prompt includes today's local date and weekday; `get_current_time` returns the exact clock time.
 - Reminders are one-shot, with up to 20 pending per chat. Ask for a delay or a local date/time; private chats use the profile timezone. Recurring reminders are not supported.
 
 The core prompt is in `instruction.md`. Detailed model procedures live in `skills/` and are read when relevant. The separate `assitant-mcp` project is not required by this bot.

@@ -22,6 +22,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from agents.reply import TelegramReply
 from agents.tool_selector import ToolSelector
+from tools.clock import get_current_time
 from tools.code import async_run_code
 from tools.common import json_tool
 from tools.lookup import get_exchange_rate, get_weather, web_search
@@ -202,7 +203,7 @@ def _schema_from_function(fn, name: str, description: str) -> dict:
 @lru_cache(maxsize=1)
 def _tool_catalog() -> dict[str, dict]:
     catalog = {"TelegramReply": convert_to_openai_tool(TelegramReply)}
-    for fn in (async_run_code, web_search, get_weather, get_exchange_rate,
+    for fn in (async_run_code, web_search, get_weather, get_exchange_rate, get_current_time,
                set_reminder, list_reminders, cancel_reminder, update_profile):
         wrapped = json_tool(fn)
         catalog[getattr(wrapped, "__name__", fn.__name__)] = convert_to_openai_tool(wrapped)

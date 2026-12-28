@@ -67,7 +67,7 @@ Truncated generations can leave invalid tool calls in checkpoint history (for ex
 
 Each Telegram chat is one thread. `complete_chat` sends only the new user message and passes `thread_id` as the chat id. `AsyncSqliteSaver` in the worker loads and stores the thread in `data/checkpoints.sqlite`. Restarting the worker does not clear it. Two chats do not share a thread. The Telegram process does not open this file.
 
-`complete_chat` also passes a `ChatContext` with that chat id, the sender's user id, whether the chat is private, and timezone `Asia/Bangkok` unless that person's profile sets another. A dynamic prompt appends the chat id, the timezone, and the profile fields that are set. A chat that is not private gets the chat id and `Asia/Bangkok`, and no profile. `instruction.md` stays the role prompt in front of the Deep Agents prompt. `/skills/` is a filesystem route on the same composite backend as `/memories/`, rooted at the project's `skills/` directory. Memory writes stay on the SQLite store. The Redis run stores `user_id` and `private` beside `chat_id`. The checkpointer thread id stays the chat id.
+`complete_chat` also passes a `ChatContext` with that chat id, the sender's user id, whether the chat is private, and timezone `Asia/Bangkok` unless that person's profile sets another. A dynamic prompt appends the chat id, the timezone, today's local date and weekday, and the profile fields that are set. The date stays the same for a calendar day so llama.cpp can reuse the KV prefix cache. Exact clock time comes from `get_current_time`, not from the prompt. A chat that is not private gets the chat id and `Asia/Bangkok`, and no profile. `instruction.md` stays the role prompt in front of the Deep Agents prompt. `/skills/` is a filesystem route on the same composite backend as `/memories/`, rooted at the project's `skills/` directory. Memory writes stay on the SQLite store. The Redis run stores `user_id` and `private` beside `chat_id`. The checkpointer thread id stays the chat id.
 
 `ContextManager` runs after prompt injection on every model round; the client's HTTP hook checks the final serialized body as well. Full checkpoint messages remain unchanged by context reduction. Earlier media and completed-turn reasoning are omitted only from the inference copy; active tool reasoning stays. `ToolResultProcessor` stores full results in thread-local `/large_tool_results/` files and bounds previews to 1500 tokens by default, up to 3000 for code/file results, with 8000 aggregate active-result tokens. IDs remain unchanged. `ToolSelector` exposes relevant schemas; `discover_tools` enables additional configured schemas for the current turn without changing permissions. Small Firecrawl wrappers coexist with the original tools.
 
@@ -119,6 +119,7 @@ Wrapped by `tools.common.json_tool` so LangChain receives a JSON string. The fun
 | `tools/profile.py` | `update_profile` |
 | `tools/code.py` | `run_code` |
 | `tools/lookup.py` | `web_search`, `get_weather`, `get_exchange_rate` |
+| `tools/clock.py` | `get_current_time` |
 | `tools/reminders.py` | `set_reminder`, `list_reminders`, `cancel_reminder` |
 | `tools/firecrawl.py` | Firecrawl tools from the Docker MCP gateway |
 
@@ -143,6 +144,7 @@ Tool limits:
 - `run_code`: a restricted AST interpreter in `tools/calculator.py`, launched as an isolated Python subprocess with a 5-second timeout and 8,000-character source limit. Submitted code is never passed to eval/exec/compile. Supports primitive values, arithmetic, assignments, indexing, single-loop comprehensions, and an explicit function allowlist for basic operations, math, statistics, and JSON. Arbitrary Python, object traversal, methods, and other imports are rejected. The child inherits only Windows runtime environment variables, not credentials. Collection, output, integer, and step limits also apply. This is a calculation language, not an OS sandbox for general Python.
 - `web_search`: ddgs, at most 5 results. The tools-usage skill says to cite the url and not invent a failure.
 - `get_weather`: Open-Meteo. An empty place uses the private profile's home place. Temperature and wind follow `units` (`celsius`/`kmh`, or `fahrenheit`/`mph`). `get_exchange_rate`: Frankfurter / ECB. An omitted quote currency uses the private profile, otherwise THB. That is a reference rate, not a bank quote.
+- `get_current_time`: local date, weekday, clock time, ISO-8601 timestamp, and timezone. An omitted timezone uses the private profile, otherwise `Asia/Bangkok`. An explicit IANA name such as `Asia/Tokyo` or `UTC` is accepted. An unknown name is rejected.
 
 ## Config
 
