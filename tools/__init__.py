@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from logger import configure_tool_log, log_call
+from tools.clock import get_current_time
 from tools.code import configure_sandbox, async_run_code
 from tools.common import json_tool
 from tools.firecrawl import load_firecrawl_tools
@@ -19,6 +20,7 @@ LOCAL_TOOLS = (
     web_search,
     get_weather,
     get_exchange_rate,
+    get_current_time,
     set_reminder,
     list_reminders,
     cancel_reminder,

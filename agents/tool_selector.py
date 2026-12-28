@@ -13,6 +13,7 @@ CATEGORIES = {
     "weather": {"get_weather"},
     "currency": {"get_exchange_rate"},
     "reasoning": {"run_code"},
+    "time": {"get_current_time"},
     "reminders": {"set_reminder", "list_reminders", "cancel_reminder"},
     "research": {"web_search", "search_web", "read_web_page"},
     "filesystem": {"ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep"},
@@ -35,6 +36,14 @@ KEYWORDS = {
     "weather": r"weather|forecast|temperature|rain|อากาศ|ฝน|मौसम|天气",
     "currency": r"currency|exchange|convert.*(?:usd|thb|eur|baht)|อัตราแลก|สกุลเงิน|विनिमय|汇率",
     "reasoning": r"calculat|math|solve|riddle|ferryman|puzzle|how many|คำนวณ|ปริศนา|गणना|计算|\d\s*[+*/=]\s*\d",
+    "time": (
+        r"\b(?:current time|what(?:'s| is) the time|what time|clock|timezone|"
+        r"what(?:'s| is) the date|what date|today's date|what day|weekday|"
+        r"day of (?:the )?week|get_current_time)\b|"
+        r"\b(?:time|date|day|today|tomorrow|yesterday|now)\b(?!\s+complexity)|"
+        r"เวลา|กี่โมง|วันที่|วันนี้|พรุ่งนี้|เมื่อวาน|ตอนนี้|"
+        r"समय|तारीख|आज|अभी|时间|几点|日期|今天|现在"
+    ),
     "reminders": r"remind|reminder|แจ้งเตือน|เตือนฉัน|याद दिला|提醒",
     "research": r"search|research|look up|latest|news|sources?|https?://|ค้นหา|ข่าว|खोज|搜索",
     "filesystem": r"file|document|code|python|script|folder|ไฟล์|โค้ด|फ़ाइल|文件|/skills/|/memories/",

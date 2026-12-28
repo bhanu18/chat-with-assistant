@@ -1,6 +1,6 @@
 ---
 name: tools-usage
-description: Use before web research, weather, currency, calculations, tool discovery, conversation history retrieval, or compaction. Covers citations, failed lookups, and bounded result retrieval.
+description: Use before web research, weather, currency, the current time, calculations, tool discovery, conversation history retrieval, or compaction. Covers citations, failed lookups, and bounded result retrieval.
 ---
 
 # Tools
@@ -14,6 +14,7 @@ description: Use before web research, weather, currency, calculations, tool disc
 - `firecrawl_map` lists URLs on a site. `firecrawl_crawl` starts a crawl. `firecrawl_check_crawl_status` reads that job. Use scrape for a single page.
 - `get_weather` returns current conditions. Leave place empty to use the user's home place. Do not invent a temperature.
 - `get_exchange_rate` converts currency. Leave to_currency empty to use the user's currency. Do not invent a rate.
+- Today's date and weekday are already in the system prompt. Call `get_current_time` for the exact clock time, or when the user asks for the time in another timezone. Leave timezone empty to use the user's timezone. Do not invent the time.
 - `run_code` accepts arithmetic, assignments, indexing and single-loop comprehensions. Examples include `sum(x*x for x in range(5))` and `import math; print(math.sqrt(81))`. Only math, statistics and json imports and selected functions are available. Use one loop variable. Avoid reserved names, from-imports, methods, bitwise operators, definitions, file, network and shell access.
 - On failure use the category and hint to change the calculation. Never resubmit a failed expression with only formatting changes. A duplicate was skipped. When stop is true, use TelegramReply immediately with verified findings and unresolved questions. Do not restart the solution or infer an answer from failed attempts.
 - Context compaction happens automatically under pressure. `compact_conversation` can request it earlier. It preserves the current request and active tool sequence; original history stays stored.

@@ -122,11 +122,12 @@ class PolicyTests(unittest.TestCase):
     def test_selection_and_discovery(self):
         selector = ToolSelector()
         tools = [definition(n) for n in ("get_weather", "get_exchange_rate", "run_code", "set_reminder", "cancel_reminder",
-                                        "web_search", "firecrawl_crawl", "read_file", "discover_tools")]
+                                        "web_search", "firecrawl_crawl", "read_file", "discover_tools", "get_current_time")]
         def names(text):
             return {tool_name(t) for t in selector.select_tools(text, [HumanMessage(content=text)], tools, 2000)}
         self.assertIn("get_weather", names("อากาศวันนี้"))
         self.assertIn("set_reminder", names("remind me tomorrow"))
+        self.assertIn("get_current_time", names("what time is it"))
         self.assertNotIn("firecrawl_crawl", names("solve this ferryman riddle"))
         self.assertTrue({"get_weather", "set_reminder"} <= names("check weather and remind me tomorrow"))
         self.assertIn("firecrawl_crawl", selector.discover_tools("firecrawl_crawl", tools))
