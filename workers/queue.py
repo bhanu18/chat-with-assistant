@@ -17,6 +17,9 @@ from agents import (
     client as open_client,
 )
 from agents.reply import checkpoint_serializer
+from agents.proactive import run_background
+from jobs.proactive import IDLE_KEY
+from jobs.store import _client, BLPOP_TIMEOUT_SEC
 from configs import GENERATION_TIMEOUT_SEC, load_config
 from jobs import (
     claim_run,
@@ -29,6 +32,9 @@ from jobs import (
     take_run,
 )
 from tools import load_tools
+from tools.gmail import save_approved
+from tools.gmail_auth import protected_chat
+from langsmith import tracing_context
 from tools.memory import seed_memory
 
 logger = logging.getLogger(__name__)
@@ -39,13 +45,39 @@ async def _still_open(run_id: str) -> bool:
     return run is not None and run["status"] != "cancelled"
 
 
-async def process_run(run_id: str) -> None:
+async def process_run(run_id: str, config, agent, client, store) -> None:
     if not await claim_run(run_id):
         return
     job = await read_job(run_id)
     if job is None:
         if await _still_open(run_id):
             await mark_error(run_id, "Model error:\nThat run had no message to answer.")
+        return
+    uid = job.get("user_id")
+    if job["job_type"] == "gmail_save":
+        answer = "Invalid Gmail approval."
+        if uid and job["private"] and uid == job["chat_id"]:
+            answer = await save_approved(uid, job["content"])
+        if await _still_open(run_id):
+            await mark_done(run_id, answer)
+        return
+    private_history = bool(uid and job["private"] and protected_chat(config["data_dir"], uid))
+    if private_history:
+        with tracing_context(enabled=False):
+            await _answer(run_id, job, config, agent, client, store)
+    else:
+        await _answer(run_id, job, config, agent, client, store)
+
+
+async def _answer(run_id, job, config, agent, client, store):
+    if job["job_type"] in {"proactive", "delivered"}:
+        try:
+            answer = await run_background(run_id, job, config, agent, client, store)
+        except Exception as exc:
+            logger.warning("Background job %s failed (%s)", job["job_type"], type(exc).__name__)
+            answer = ""
+        if await _still_open(run_id):
+            await mark_done(run_id, answer)
         return
     try:
         answer = await complete_chat(
@@ -96,7 +128,7 @@ async def serve() -> None:
             async with AsyncSqliteStore.from_conn_string(str(memory_path)) as store:
                 await store.setup()
                 await seed_memory(store, config["data_dir"], config["owner_id"])
-                build_agent(
+                agent = build_agent(
                     client,
                     tools,
                     config["system_prompt"],
@@ -108,11 +140,15 @@ async def serve() -> None:
                 )
                 logger.info("Worker waiting for runs (%s tools)", len(tools))
                 while True:
+                    if config["proactive"].enabled:
+                        await _client().set(IDLE_KEY, "1", ex=BLPOP_TIMEOUT_SEC + 2)
                     run_id = await take_run()
                     if run_id is None:
                         continue
                     try:
-                        await process_run(run_id)
+                        if config["proactive"].enabled:
+                            await _client().delete(IDLE_KEY)
+                        await process_run(run_id, config, agent, client, store)
                     except Exception:
                         logger.exception("run %s failed before it could be saved", run_id)
                         if await _still_open(run_id):

@@ -4,25 +4,19 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from telegram.constants import ParseMode
-from telegram_helpers import allow_user, deny_user, is_allowed, is_owner, list_users
+from telegram_helpers import allow_user, deny_user, is_owner, list_users
 from telegram_helpers.allowlist import require_allowed, require_owner
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     del context
     user = update.effective_user
-    if user is None or update.message is None:
+    if user is None or update.message is None or not await require_allowed(update):
         return
 
-    if not is_allowed(user.id):
-        await update.message.reply_text(
-            "This bot is private.\n"
-            f"Your Telegram user id is `{user.id}`. Ask the owner to add you with /allow.",
-            parse_mode=ParseMode.MARKDOWN,
-        )
-        return
-
-    role = "owner" if is_owner(user.id) else "allowed user"
+    owner = is_owner(user.id)
+    role = "owner" if owner else "allowed user"
+    commands = "/help /gmail /users" + (" /allow /deny" if owner else "")
     await update.message.reply_text(
         f"Hi {user.first_name}. You are an {role}.\n\n"
         "Send text, a photo, a video, a PDF, an audio file, or a voice note.\n"
@@ -30,7 +24,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "The assistant can remember facts, search the web, and calculate.\n"
         "This chat remembers the recent conversation. Facts that should last are saved in memory.\n"
         "I react to your message, then send the full answer.\n\n"
-        "Commands: /help /users /allow /deny"
+        f"Commands: {commands}"
     )
 
 
@@ -39,20 +33,32 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await require_allowed(update):
         return
     assert update.message is not None
-    await update.message.reply_text(
-        "*Usage*\n"
-        "• Send any text → the local model, with this chat's recent conversation, memory, and search\n"
-        "• Send a photo, video, PDF, audio file, or text file. A caption is the question\n"
-        "• Reply to a message, or react with an emoji, to talk about that message\n"
-        "• Send a voice note → it is transcribed, then answered\n"
-        "• Ask to be reminded → this chat gets a message at that time\n"
-        "• Send a link, or ask it to read a page → Firecrawl\n"
-        "• /users — show owners and allowed users\n\n"
-        "*Owner only*\n"
-        "• `/allow <telegram_user_id>`\n"
-        "• `/deny <telegram_user_id>`",
-        parse_mode=ParseMode.MARKDOWN,
+    text = (
+        "*How to use this chat*\n"
+        "Type a question or send a voice note. Reply to a message to follow up, "
+        "or react with an emoji for a short response.\n\n"
+        "*Try asking*\n"
+        "• What time is it in Tokyo?\n"
+        "• Search the web for weekend events in Bangkok.\n"
+        "• Remind me in 30 minutes to check the oven.\n"
+        "• Remember that I prefer short replies.\n\n"
+        "*Files and links*\n"
+        "Add your question as a caption to a photo, video, PDF, or text file. "
+        "You can also paste a link and ask for a summary.\n"
+        "• Photos up to 8 MB, PDFs up to 15 MB, text files up to 1 MB\n"
+        "• Video up to 60 seconds and 20 MB\n"
+        "• Voice notes and audio up to 3 minutes and 8 MB\n\n"
+        "*Commands*\n"
+        "/gmail — In a private chat, get a sign-in code to manage Gmail connections in the local app.\n"
+        "/users — List owners and allowed users."
     )
+    if is_owner(update.effective_user.id):
+        text += (
+            "\n\n*Owner commands*\n"
+            "/allow `<user_id>` — Grant access.\n"
+            "/deny `<user_id>` — Revoke access."
+        )
+    await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
 
 
 async def users_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

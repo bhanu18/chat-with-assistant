@@ -187,12 +187,14 @@ def load_config() -> dict[str, Any]:
         raise SystemExit("LLAMA_CPP_CONTEXT_TOKENS must be at least 4096.")
 
     from configs.context import ContextConfig
+    from configs.proactive import ProactiveConfig
     try:
         context_config = ContextConfig.from_env()
     except ValueError as exc:
         raise SystemExit(f"Invalid context configuration: {exc}") from exc
 
     return {
+        "proactive": ProactiveConfig.from_env(),
         "telegram_bot_token": token,
         "owner_ids": owners,
         "owner_id": owner_id,

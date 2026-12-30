@@ -573,7 +573,8 @@ class Exporter:
         for path in [root / "placeholder", *known]:
             _safe_export_path(path)
 
-        extracted = recent_trajectories(messages(self.folder, thread), self.limit, self.max_tool_chars)
+        counts = {}
+        extracted = recent_trajectories(messages(self.folder, thread), self.limit, self.max_tool_chars, counts=counts)
 
         def indexed(lines: Iterable[str]) -> dict[str, str]:
             result = {}
@@ -584,7 +585,8 @@ class Exporter:
             return result
 
         candidates = {}
-        skipped_private = skipped_tokens = 0
+        skipped_private = counts["gmail"]
+        skipped_tokens = 0
         for question, body, used in extracted:
             record = _trajectory_record(question, body, used)
             if _trajectory_private(record, self.protected):

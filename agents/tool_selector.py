@@ -8,8 +8,10 @@ from typing import Any
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from agents.token_budget import estimate
+from agents.email_context import EMAIL, PATTERN
 
 CATEGORIES = {
+    "email": EMAIL,
     "weather": {"get_weather"},
     "currency": {"get_exchange_rate"},
     "reasoning": {"run_code"},
@@ -21,6 +23,7 @@ CATEGORIES = {
     "history": {"search_conversation_history", "retrieve_tool_result", "compact_conversation"},
 }
 KEYWORDS = {
+    "email": PATTERN,
     # Prompt-only. Never grant tools or change generation profiles for this match.
     "verification": (
         r"\b(?:calculat(?:e|ing|ion|ions)|math(?:s|ematics|ematical)?|arithmetic|algebra|geometry|"
@@ -93,6 +96,8 @@ class ToolSelector:
             terms = set(re.findall(r"[\w]+", (name.replace("_", " ") + " " + description).lower()))
             if name in wanted or name.lower() in query.lower() or words & terms:
                 matches.append(name)
+        if "email" in categories:
+            matches.sort(key=lambda name: name not in EMAIL)
         return matches[:5]
 
     def select_tools(self, user_message: str, conversation_context: list, available_tools: list,

@@ -60,6 +60,8 @@ def quoted_context(message: Message) -> str:
     if replied is None:
         return ""
     body = message_label(replied).strip() or "[message]"
+    if body.startswith("Telegram user ") and "Pairing code:" in body:
+        body = "[Gmail pairing code omitted]"
     if len(body) > QUOTE_LIMIT:
         body = body[: QUOTE_LIMIT - 1] + "…"
     return f"The user is replying to this message:\n---\n{body}\n---"

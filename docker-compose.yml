@@ -34,7 +34,7 @@ services:
 
   redis:
     build: ./docker/redis
-    image: chat-with-agent-redis
+    image: chat-with-assistant-redis
     ports:
       - "127.0.0.1:6379:6379"
     volumes:

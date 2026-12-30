@@ -1,19 +1,22 @@
 """Telegram update handlers and their registration order."""
 
 from telegram.ext import (
-    Application, CommandHandler, MessageHandler, MessageReactionHandler, filters,
+    Application, CallbackQueryHandler, CommandHandler, MessageHandler, MessageReactionHandler, filters,
 )
 
 from .commands import (start, help_cmd, users_cmd, allow_cmd, deny_cmd)
 from .messages import (on_text, on_place, on_contact, on_edited, on_unsupported)
 from .media import (on_photo, on_document, on_voice, on_audio, on_video, on_sticker)
 from .reactions import (on_reaction)
+from .gmail import gmail_command, gmail_callback
 
 
 def register_handlers(app: Application) -> None:
     """Register commands and messages, with the unsupported fallback last."""
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_cmd))
+    app.add_handler(CommandHandler("gmail", gmail_command))
+    app.add_handler(CallbackQueryHandler(gmail_callback, pattern=r"^gmail:(save|cancel):[a-f0-9]{32}$"))
     app.add_handler(CommandHandler("users", users_cmd))
     app.add_handler(CommandHandler("allow", allow_cmd))
     app.add_handler(CommandHandler("deny", deny_cmd))

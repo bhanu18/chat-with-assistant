@@ -1,188 +1,231 @@
 "use strict";
 const el = id => document.getElementById(id);
+const oauthResult = new URLSearchParams(location.search).get("gmail");
 if (location.hash) {
   sessionStorage.setItem("frontend-session", location.hash.slice(1));
-  history.replaceState(null, "", "/");
+  sessionStorage.removeItem("gmail-flow");
 }
-const selected = new Set();
-let tab = "recent", raw = false, active, visible = [], data, busy = false;
+if (location.hash || location.search) history.replaceState(null, "", "/");
+let identity, expiresAt;
 
-async function api(request) {
-  const response = await fetch("/api/finetune", {
+async function api(request, path) {
+  const response = await fetch(path, {
     method: "POST",
     headers: {"Content-Type": "application/json", "X-Session": sessionStorage.getItem("frontend-session") || ""},
     body: JSON.stringify(request)
   });
-  if (response.status === 403) throw Error("Session unavailable. Restart the review tool to reconnect.");
+  if (response.status === 403 && path !== "/api/login") {
+    resetSession();
+    throw Error("Session expired. Sign in again.");
+  }
   const result = await response.json();
-  if (!response.ok) throw Error(result.error || "Unable to load examples.");
+  if (!response.ok) throw Error(result.error || "Unable to complete this request.");
   return result;
 }
 
-function status(message = "", error = false) {
-  el("status").hidden = !message;
-  el("status").classList.toggle("error", error);
-  el("status").textContent = message;
+function resetSession() {
+  sessionStorage.removeItem("frontend-session");
+  sessionStorage.removeItem("gmail-flow");
+  document.body.hidden = true;
+  location.replace("/");
 }
 
-function selection() {
-  el("select").checked = selected.has(active);
-  el("select").disabled = !active;
-  el("count").textContent = selected.size;
-  el("action").disabled = busy || !selected.size;
-  el("clear").disabled = !selected.size;
-  for (const box of el("list").querySelectorAll("input")) box.checked = selected.has(box.value);
-}
+el("logout").onclick = async () => {
+  try { await api({}, "/api/logout"); }
+  finally { resetSession(); }
+};
 
-function toggle(key, checked) {
-  if (checked) selected.add(key);
-  else selected.delete(key);
-  selection();
-}
-
-function show(key, scroll = false) {
-  active = key;
-  const index = visible.findIndex(row => row.key === key);
-  for (const [i, item] of visible.entries()) {
-    item.row.classList.toggle("active", i === index);
-    item.button.setAttribute("aria-current", i === index);
-  }
-  el("prev").disabled = index <= 0;
-  el("next").disabled = index < 0 || index >= visible.length - 1;
-  el("position").textContent = key ? (index + 1) + " / " + visible.length : "";
-  el("pair").hidden = raw || !key;
-  el("raw").hidden = !raw || !key;
-  el("empty").hidden = Boolean(key);
-  el("question").textContent = visible[index]?.question || "";
-  el("answer").textContent = visible[index]?.answer || "";
-  el("raw").textContent = key ? data[tab][key] : "";
-  el("content").scrollTop = 0;
-  if (scroll && key) visible[index].row.scrollIntoView({block:"nearest"});
-  selection();
-}
-
-function render() {
-  const saved = tab === "saved";
-  for (const name of ["recent", "saved"]) {
-    el(name).setAttribute("aria-pressed", name === tab);
-    el(name).querySelector("span").textContent = Object.keys(data?.[name] || {}).length;
-  }
-  el("actionIcon").setAttribute("href", saved ? "#trash" : "#save");
-  el("action").classList.toggle("danger", saved);
-  el("actionLabel").textContent = saved ? "Remove selected" : "Export selected";
-  el("file").textContent = data?.file || "";
-  el("scope").hidden = saved;
-  const query = el("search").value.toLowerCase().trim();
-  const list = el("list");
-  list.replaceChildren();
-  visible = [];
-  for (const [key, line] of Object.entries(data?.[tab] || {}).reverse()) {
-    const [user, assistant] = JSON.parse(line).messages;
-    const question = user.content, answer = assistant.content;
-    if (!(question + "\n" + answer).toLowerCase().includes(query)) continue;
-    const row = document.createElement("div");
-    row.className = "row";
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.value = key;
-    box.setAttribute("aria-label", "Select example " + (visible.length + 1));
-    box.onchange = () => { toggle(key, box.checked); show(key); };
-    const button = document.createElement("button");
-    for (const text of [question, answer]) {
-      const label = document.createElement("span");
-      label.textContent = text;
-      button.append(label);
-    }
-    button.onclick = () => show(key);
-    row.append(box, button);
-    list.append(row);
-    visible.push({key, question, answer, row, button});
-  }
-  el("empty").textContent = busy ? "Loading examples…" : !data ? "No chat loaded." : query ?
-    "No matches. Try another search." : saved ? "No examples saved for this chat." :
-    "No new eligible pairs in this window. Already exported examples appear in Saved.";
-  show(visible.some(item => item.key === active) ? active : visible[0]?.key);
-}
-
-async function load(action = "preview") {
-  const keys = [...selected];
-  busy = true;
-  el("account").disabled = el("refresh").disabled = el("limit").disabled = true;
-  data = active = null;
-  selected.clear();
-  el("search").value = "";
-  status();
-  render();
+el("signin-form").onsubmit = async event => {
+  event.preventDefault();
+  const code = el("gmail-code").value.trim();
+  el("signin-button").disabled = true;
+  el("login-error").textContent = "";
   try {
-    if (!el("account").value) {
-      const accounts = await api({action:"accounts"});
-      for (const [key, name] of Object.entries(accounts)) el("account").add(new Option(name, key));
-      if (!el("account").value) throw Error("No private chats found. Start a chat and refresh this page.");
-    }
-    data = await api({account:el("account").value, action, keys, limit:el("limit").valueAsNumber});
-    if (action !== "preview") {
-      status((action === "export" ? "Saved " : "Removed ") + keys.length +
-             (keys.length === 1 ? " example." : " examples.") + " File total: " + Object.keys(data.saved).length);
-    }
+    const result = await api({code}, "/api/login");
+    sessionStorage.setItem("frontend-session", result.session);
+    el("gmail-code").value = "";
+    await start();
   } catch (error) {
-    status(error.message, true);
+    el("login-error").textContent = error.message;
+    el("gmail-code").select();
   } finally {
-    busy = false;
-    el("account").disabled = el("refresh").disabled = el("limit").disabled = false;
-    render();
+    el("signin-button").disabled = false;
   }
-}
+};
 
-el("account").onchange = () => { tab = "recent"; load(); };
-el("limit").onchange = () => {
-  if (!el("limit").reportValidity()) {
-    el("limit").value = data?.limit ?? 20;
+async function start() {
+  if (!sessionStorage.getItem("frontend-session")) {
+    el("login").hidden = false;
     return;
   }
-  load();
-};
-el("limit").onkeydown = event => {
-  if (event.key === "Enter") el("limit").blur();
-};
-el("refresh").onclick = () => load();
-el("search").oninput = () => { selected.clear(); render(); };
-el("select").onchange = () => toggle(active, el("select").checked);
-el("clear").onclick = () => { selected.clear(); selection(); };
-for (const name of ["recent", "saved"]) {
-  el(name).onclick = () => {
-    if (busy || tab === name) return;
-    tab = name;
-    selected.clear();
-    el("search").value = "";
-    status();
-    render();
+  try {
+    identity = await api({}, "/api/session");
+  } catch (error) {
+    el("login").hidden = false;
+    el("login-error").textContent = error.message;
+    return;
+  }
+  const admin = identity.role === "admin";
+  expiresAt = Date.now() + identity.remaining * 1000;
+  setTimeout(resetSession, identity.remaining * 1000);
+  el("login").hidden = el("local").hidden = true;
+  el("identity").hidden = false;
+  el("role").textContent = admin ? "Admin" : "User";
+  el("role-icon").setAttribute("href", admin ? "#shield" : "#user");
+  el("identity-id").textContent = identity.telegram ? "ID " + identity.telegram : "Local session";
+  el("navigation").hidden = !admin || !identity.telegram;
+  navigate(admin && !oauthResult ? "all" : "mine", oauthResult);
+}
+
+window.addEventListener("pageshow", event => {
+  if (event.persisted) location.reload();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && Date.now() >= expiresAt) resetSession();
+});
+
+const pages = ["all", "mine"];
+for (const name of pages) el("nav-" + name).onclick = () => navigate(name);
+
+function navigate(name, consent) {
+  if (name !== "mine" && identity.role !== "admin") return;
+  if (name === "mine" && !identity.telegram) name = "all";
+  for (const page of pages) {
+    el(page).hidden = page !== name;
+    el("nav-" + page).setAttribute("aria-pressed", page === name);
+  }
+  document.title = el(name).querySelector("h1").textContent + " · Chat with Agent";
+  if (name === "all") loadAccounts();
+  if (name === "mine") gmailAction("status", consent);
+}
+
+let accounts = [], filter = "all";
+const permissions = {read: "Read only", drafts: "Read and draft"};
+function badge(node, status) {
+  node.className = "badge " + status;
+  node.textContent = permissions[status] ? "Connected" :
+    status === "unavailable" ? "Unavailable" : "Disconnected";
+}
+
+function renderAccounts() {
+  const query = el("filter").value.trim().toLowerCase();
+  const rows = accounts.filter(item =>
+    (filter === "all" || (filter === "connected" ? permissions[item.status] : item.status === filter)) &&
+    (item.telegram.includes(query) || item.address.toLowerCase().includes(query)));
+  el("accounts").replaceChildren();
+  for (const item of rows) {
+    const row = el("accounts").insertRow();
+    const id = row.insertCell();
+    id.textContent = item.telegram;
+    if (item.telegram === identity.telegram) id.append(" (you)");
+    row.insertCell().textContent = !item.allowed ? "Removed" : item.role === "admin" ? "Admin" : "User";
+    const address = row.insertCell();
+    if (item.address) address.append(document.querySelector(".mail-icon svg").cloneNode(true));
+    address.append(item.address || "—");
+    row.insertCell().textContent = permissions[item.status] || "—";
+    const state = document.createElement("span");
+    badge(state, item.status);
+    row.insertCell().append(state);
+  }
+  el("inventory-info").textContent = rows.length ? rows.length + " of " + accounts.length + " accounts" :
+    accounts.length ? "No accounts match these filters." : "No Telegram accounts found.";
+}
+
+async function loadAccounts() {
+  if (el("reload-all").disabled) return;
+  el("reload-all").disabled = true;
+  el("inventory-info").textContent = "Loading accounts…";
+  try {
+    accounts = (await api({}, "/api/connections")).accounts;
+    renderAccounts();
+  } catch (error) {
+    accounts = [];
+    el("accounts").replaceChildren();
+    el("inventory-info").textContent = error.message;
+  } finally {
+    el("reload-all").disabled = false;
+  }
+}
+
+el("reload-all").onclick = loadAccounts;
+el("filter").oninput = renderAccounts;
+for (const button of el("filters").children) {
+  button.onclick = () => {
+    filter = button.dataset.filter;
+    for (const option of el("filters").children) option.setAttribute("aria-pressed", button === option);
+    renderAccounts();
   };
 }
-for (const name of ["chat", "json"]) {
-  el(name).onclick = () => {
-    raw = name === "json";
-    el("chat").setAttribute("aria-pressed", !raw);
-    el("json").setAttribute("aria-pressed", raw);
-    show(active);
-  };
+
+let gmailFlow = "";
+function gmailScreen(info, buttons) {
+  el("gmail-info").textContent = info;
+  el("gmail-error").textContent = "";
+  el("gmail-actions").replaceChildren();
+  for (const [label, action, style] of buttons) {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.className = style || "secondary";
+    button.onclick = typeof action === "function" ? action : () => gmailAction(action);
+    el("gmail-actions").append(button);
+  }
 }
-for (const [id, step] of [["prev",-1], ["next",1]]) {
-  el(id).onclick = () => show(visible[visible.findIndex(item => item.key === active) + step].key, true);
+
+function showGmail(result) {
+  const status = result.address ? (result.compose ? "drafts" : "read") : "disconnected";
+  el("address").textContent = result.address ? result.address + " · " + permissions[status] : "Google Mail";
+  badge(el("gmail-status"), status);
+  if (result.pending) {
+    gmailScreen("Link " + result.pending + " to Telegram ID " + result.telegram + "?\n" +
+      (result.drafts ? "Read and prepare drafts." : "Read only.") +
+      (result.address ? " This replaces the connection to " + result.address + "." : "") +
+      "\nMail you request will be stored in local chat history.",
+      [["Cancel", "status"], [result.address ? "Replace connection" : "Confirm connection", "confirm", "primary"]]);
+  } else if (result.address) {
+    const disconnect = () => gmailScreen("Disconnect " + result.address + " from this bot? Local chat history will remain.",
+      [["Cancel", "status"], ["Disconnect", "disconnect", "primary danger"]]);
+    gmailScreen("Ask your assistant to find or summarize messages in Telegram. " +
+      "Google’s draft permission also allows sending. This bot only saves drafts after you approve them.",
+      [["Disconnect", disconnect, "remove"], ["Reconnect read-only", "read"],
+       [result.compose ? "Reconnect with drafts" : "Enable drafts", "compose", "primary"]]);
+  } else {
+    gmailScreen("Find emails and summarize threads in Telegram. Start with read-only access. You can enable drafts later.",
+      [["Connect Gmail", "read", "primary"]]);
+  }
 }
-el("action").onclick = () => {
-  const remove = tab === "saved";
-  const verb = remove ? "Remove" : "Export";
-  el("prompt").textContent = verb + " " + selected.size + (selected.size === 1 ? " example?" : " examples?");
-  el("explain").textContent = el("account").selectedOptions[0].text + " · " + data.file + ". " +
-    (remove ? "This removes the selected rows from the local file. Chat history stays intact." :
-     "Confirm you have permission to use these messages and have checked them for personal details and secrets.");
-  el("commit").classList.toggle("danger", remove);
-  el("commit").textContent = remove ? "Remove from file" : "Export to JSONL";
-  el("confirm").showModal();
-};
-el("cancel").onclick = () => el("confirm").close();
-el("commit").onclick = () => {
-  el("confirm").close();
-  load(tab === "recent" ? "export" : "remove");
-};
-load();
+
+async function gmailAction(action, consent) {
+  if (el("reload-mine").disabled) return;
+  el("reload-mine").disabled = true;
+  const flow = action === "status" ? (consent && sessionStorage.getItem("gmail-flow")) || "" : gmailFlow;
+  sessionStorage.removeItem("gmail-flow");
+  gmailScreen("Checking connection…", []);
+  try {
+    let result = await api({action, flow}, "/api/gmail");
+    if (result.url) {
+      sessionStorage.setItem("gmail-flow", flow);
+      location.assign(result.url);
+      return;
+    }
+    let notice = "";
+    if ("saved" in result) {
+      notice = result.saved ? "Gmail connected." :
+        "Disconnected locally. You can also revoke access in your Google account.";
+      result = await api({action: "status"}, "/api/gmail");
+    }
+    gmailFlow = result.flow;
+    showGmail(result);
+    if (notice) el("gmail-info").prepend(notice + "\n");
+    if (consent === "failed") el("gmail-error").textContent =
+      "Consent failed or was cancelled. For drafts, select the connected Google account.";
+  } catch (error) {
+    el("address").textContent = "";
+    badge(el("gmail-status"), "unavailable");
+    gmailScreen("", [["Try again", "status", "primary"]]);
+    el("gmail-error").textContent = error.message;
+  } finally {
+    el("reload-mine").disabled = false;
+  }
+}
+el("reload-mine").onclick = () => gmailAction("status");
+start();

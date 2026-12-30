@@ -91,6 +91,7 @@ def _record(
     from tools.reminders import active_chat_id
 
     from model.retries import active_metrics
+    from agents.email_context import EMAIL
 
     payload = result
     if isinstance(result, str):
@@ -115,7 +116,13 @@ def _record(
         row.update(turn_id=turn.turn_id, elapsed_ms=round((time.monotonic() - turn.started) * 1000))
     if name == "run_code" and isinstance(payload, dict):
         row.update({k: payload[k] for k in ("attempt", "attempt_kind", "category") if k in payload})
-    if error is None:
+    if name in EMAIL:
+        row.pop("args")
+        if isinstance(payload, dict):
+            for field in ("results", "messages"):
+                if isinstance(payload.get(field), list):
+                    row["count"] = len(payload[field])
+    elif error is None:
         row["result"] = _clip_text(_as_text(result), _RESULT_LIMIT)
     else:
         row["error"] = _clip_text(str(error), _RESULT_LIMIT)

@@ -110,6 +110,7 @@ async def submit_run(
     *,
     user_id: int | None,
     private: bool,
+    job_type: str = "chat",
 ) -> str:
     run_id = secrets.token_hex(8)
     key = _key(run_id)
@@ -118,6 +119,7 @@ async def submit_run(
         key,
         mapping={
             "status": "queued",
+            "job_type": job_type,
             "chat_id": str(chat_id),
             "user_id": "" if user_id is None else str(user_id),
             "private": "1" if private else "0",
@@ -138,6 +140,7 @@ async def get_run(run_id: str) -> dict[str, str] | None:
     return {
         "status": data.get("status", ""),
         "answer": data.get("answer", ""),
+        "gmail_preview": data.get("gmail_preview", ""),
         "error": data.get("error", ""),
     }
 
@@ -181,6 +184,7 @@ async def read_job(run_id: str) -> dict[str, Any] | None:
         user_id = None
     return {
         "chat_id": int(data["chat_id"]),
+        "job_type": data.get("job_type", "chat"),
         "user_id": user_id,
         "private": data.get("private") == "1",
         "content": json.loads(data["content"]),

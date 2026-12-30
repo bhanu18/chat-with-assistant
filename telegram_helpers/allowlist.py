@@ -80,8 +80,8 @@ async def require_allowed(update: Update) -> bool:
         return True
     if update.message:
         await update.message.reply_text(
-            "You are not allowed to use this bot. Ask the owner to /allow your Telegram user id.\n"
-            f"Your id: `{user.id}`",
+            "This bot is private.\n"
+            f"Send your Telegram user ID `{user.id}` to the owner to request access.",
             parse_mode=ParseMode.MARKDOWN,
         )
     return False
