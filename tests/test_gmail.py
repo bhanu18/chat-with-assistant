@@ -84,7 +84,10 @@ class GmailCase(unittest.IsolatedAsyncioTestCase):
 class MailRoutingTests(unittest.TestCase):
     def test_unrelated_turns_leave_mail_and_remain_in_regular_history(self):
         for question in ("What time is it?", "What is the weather next week?", "Read this PDF",
-                         "Who was the first astronaut?", "Calculate that in baht", "Show me the next train"):
+                         "Who was the first astronaut?", "Calculate that in baht", "Show me the next train",
+                         "Read this PDF again", "Translate this article to Thai", "Show me the weather again",
+                         "Summarize it and then check the weather", "Explain quantum physics to me",
+                         "What is the capital of Thailand?", "แปลบทความนี้เป็นภาษาไทย"):
             with self.subTest(question=question):
                 history = [HumanMessage("Check my inbox"), AIMessage("private mail"),
                            HumanMessage(question), AIMessage("ordinary reply")]
@@ -98,12 +101,30 @@ class MailRoutingTests(unittest.TestCase):
 
     def test_referential_mail_questions_stay_private(self):
         for text in ("Summarize it", "Please read the first one.", "Show me the next message",
-                     "Who sent it?", "Reply to it saying thanks", "สรุปฉบับแรก"):
+                     "Who sent it?", "Reply to it saying thanks", "สรุปฉบับแรก",
+                     "Summarize it for me", "Read it again", "Translate it to Thai",
+                     "Can you translate the second one into English, please?",
+                     "Translate it from Japanese to Simplified Chinese for me", "Translate this to Swahili",
+                     "OK, now summarize them all in two sentences", "Summarise it briefly in Thai",
+                     "Read the whole thread again for me please", "Give me a quick summary of it",
+                     "Explain that to me in more detail", "How about the fourth one?",
+                     "What’s it about?", "When was it sent?", "Write a reply to the sender saying yes",
+                     "ช่วยสรุปข้อความนี้ให้หน่อยครับ", "อ่านอีกครั้ง", "แปลเป็นภาษาไทยให้หน่อย"):
             with self.subTest(text=text):
                 history = [HumanMessage("Show unread emails"), AIMessage("private mail"), HumanMessage(text)]
                 self.assertTrue(split_history(history)[2])
                 self.assertFalse(ordinary(history))
                 self.assertFalse(split_history(history[2:])[2])
+
+    def test_media_caption_refers_to_its_attachment(self):
+        image = {"type": "image", "mime_type": "image/png", "base64": "fixture"}
+
+        def photo(caption):
+            return HumanMessage([{"type": "text", "text": caption}, image])
+
+        mail = [HumanMessage("Check my inbox"), AIMessage("private mail")]
+        self.assertFalse(split_history(mail + [photo("Translate this to Thai")])[2])
+        self.assertTrue(split_history(mail + [photo("Find this in my inbox")])[2])
 
     def test_reply_uses_request_and_target_instead_of_quoted_keywords(self):
         def prompt(quote, text):
