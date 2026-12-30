@@ -9,7 +9,9 @@ from filelock import FileLock
 def initialize(env: Path):
     if not env.is_file():
         raise SystemExit("Create .env from .env.example first.")
-    with FileLock(str(env.parent / "data" / "gmail-key.lock"), timeout=5):
+    lock_path = env.parent / "data" / "gmail-key.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(lock_path), timeout=5):
         values = dotenv_values(env)
         if values.get("GMAIL_TOKEN_ENCRYPTION_KEY"):
             return False

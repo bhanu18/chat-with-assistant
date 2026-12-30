@@ -16,6 +16,7 @@ from telegram.error import TelegramError
 
 from configs import GENERATION_TIMEOUT_SEC, TELEGRAM_MAX_MESSAGE
 from jobs import RunTimeout, cancel_run, submit_run, wait_for_run
+from model.telegram_quotes import GMAIL_PREFIX
 from telegram_helpers.messages import message_label
 from telegram_helpers.recent import remember
 
@@ -135,7 +136,7 @@ async def stream_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, conte
                 await context.bot.send_message(chat_id=chat_id, text="Preview expired. Ask for another draft.")
             delivered = True
             return
-        options = {"disable_web_page_preview": True, "protect_content": True} if shown.startswith("Gmail\n") else {}
+        options = {"disable_web_page_preview": True, "protect_content": True} if shown.startswith(GMAIL_PREFIX) else {}
         if message is not None and reply_to_message_id is None:
             answer = await message.reply_text(truncate(shown), **options)
         else:

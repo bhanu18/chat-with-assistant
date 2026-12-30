@@ -37,6 +37,7 @@ from configs.context import ContextConfig
 from configs import GENERATION_TIMEOUT_SEC, MAX_PREDICTION_ROUNDS
 from model import ChatContext
 from model.retries import TurnMetrics, active_metrics
+from model.telegram_quotes import GMAIL_PREFIX
 from tools.clock import today_in
 from tools.memory import PersonalMemoryBackend, memory_namespace
 from tools.profile import (
@@ -571,5 +572,5 @@ async def complete_chat(
         logger.info("%s", json.dumps(turn.report()))
     answer = _final_text(result)
     if split_history(result.get("messages", []))[2]:
-        return "Gmail\n" + answer
+        return GMAIL_PREFIX + answer
     return answer

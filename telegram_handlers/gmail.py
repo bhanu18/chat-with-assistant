@@ -7,6 +7,7 @@ from redis.exceptions import RedisError
 from configs import GENERATION_TIMEOUT_SEC
 from jobs import RunTimeout, submit_run, wait_for_run
 from jobs.gmail import issue_code, resolve
+from model.telegram_quotes import SIGN_IN_LABEL
 from telegram_helpers.allowlist import is_allowed, is_owner, require_allowed
 
 
@@ -23,7 +24,7 @@ async def gmail_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ]])
     access = "an admin overview of all Gmail connections" if is_owner(uid) else "access to your connections"
     await update.message.reply_text(
-        f"Telegram user {uid}\nSign-in code: {code}\n"
+        f"Telegram user {uid}\n{SIGN_IN_LABEL} {code}\n"
         f"This code grants {access} in the local frontend. "
         "Use it within five minutes on a trusted computer. Do not share it.",
         reply_markup=keyboard, protect_content=True)

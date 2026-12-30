@@ -21,7 +21,7 @@ from langchain_core.messages import AIMessage, SystemMessage, ToolMessage, conve
 from langgraph.types import Command
 
 from agents.history import HistoryCompactor, latest_human
-from agents.email_context import EMAIL, allowed_in_mail, email_allowed, ordinary, split_history
+from agents.email_context import EMAIL, allowed_in_mail, email_allowed, ordinary, safe_history, split_history
 from agents.reply import Block, TelegramReply, render_reply
 from model.retries import FINAL_LIMIT, FINAL_RESERVE, active_metrics
 from agents.token_budget import ContextBudgetError, TokenCounter, clip, dump, estimate
@@ -74,7 +74,7 @@ class ContextManager:
         self.available_tools = list(request.tools)
         raw = list(request.messages)
         regular, mail, is_mail = split_history(raw)
-        raw = mail if is_mail else regular
+        raw = safe_history(mail if is_mail else regular)
         latest = latest_human(raw)
         text = body_text(raw[latest].content) if raw else ""
         profile = self.config.profiles[self.selector.task_type(text)]

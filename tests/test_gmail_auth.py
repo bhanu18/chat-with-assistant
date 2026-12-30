@@ -10,11 +10,28 @@ from fastapi.testclient import TestClient
 
 from frontend.server import create_app
 from telegram_handlers.gmail import gmail_command
+from telegram_helpers.messages import compose_text
 from tests.test_gmail import GmailCase
 from tools import gmail_auth as auth
 
 
 class ConnectionTests(GmailCase):
+    def test_key_directory_exists_before_lock_on_fresh_checkout(self):
+        from scripts import gmail_key
+        root = self.folder / "fresh"
+        root.mkdir()
+        env = root / ".env"
+        env.write_text("EXAMPLE=kept\n")
+        lock = gmail_key.FileLock
+
+        def acquire(path, timeout):
+            self.assertTrue((root / "data").is_dir())
+            return lock(path, timeout=timeout)
+
+        with patch.object(gmail_key, "FileLock", side_effect=acquire):
+            self.assertTrue(gmail_key.initialize(env))
+        self.assertIn("GMAIL_TOKEN_ENCRYPTION_KEY=", env.read_text())
+
     def test_key_initialization_preserves_existing_settings_and_key(self):
         from scripts.gmail_key import initialize
         env = self.folder / ".env"
@@ -43,6 +60,12 @@ class ConnectionTests(GmailCase):
         button = options["reply_markup"].to_dict()["inline_keyboard"][0][0]
         self.assertEqual(button["copy_text"], {"text": "sample"})
         self.assertNotIn("callback_data", button)
+        for text in (reply.await_args.args[0], "Telegram user 21\nPairing code: sample"):
+            message = SimpleNamespace(forward_origin=None, reply_to_message=SimpleNamespace(text=text))
+            prompt = compose_text(message, "What time is it?")
+            self.assertNotIn("sample", prompt)
+            self.assertNotIn("Telegram user 21", prompt)
+            self.assertIn("What time is it?", prompt)
 
     async def test_pairing_is_one_use(self):
         from frontend.api.gmail import consume
