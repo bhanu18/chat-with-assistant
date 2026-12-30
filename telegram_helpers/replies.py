@@ -16,6 +16,7 @@ from telegram.error import TelegramError
 
 from configs import GENERATION_TIMEOUT_SEC, TELEGRAM_MAX_MESSAGE
 from jobs import RunTimeout, cancel_run, submit_run, wait_for_run
+from model.telegram_quotes import GMAIL_PREFIX
 from telegram_helpers.messages import message_label
 from telegram_helpers.recent import remember
 
@@ -94,6 +95,7 @@ async def stream_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, conte
         BUSY_CHATS.add(chat_id)
     started = time.monotonic()
     run_id = None
+    run = {}
     delivered = False
     try:
         try:
@@ -122,13 +124,27 @@ async def stream_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, conte
             logger.exception("unexpected error while waiting for the run")
             shown = f"Bot error:\n{exc}"
 
+        if (run.get("status") == "done" and run.get("gmail_preview")
+                and update.effective_chat.type == "private" and update.effective_user
+                and update.effective_user.id == chat_id):
+            from telegram_handlers.gmail import preview
+            from jobs.gmail import pending
+            proposal = await pending(chat_id, run["gmail_preview"])
+            if proposal:
+                await preview(context.bot, chat_id, proposal)
+            else:
+                await context.bot.send_message(chat_id=chat_id, text="Preview expired. Ask for another draft.")
+            delivered = True
+            return
+        options = {"disable_web_page_preview": True, "protect_content": True} if shown.startswith(GMAIL_PREFIX) else {}
         if message is not None and reply_to_message_id is None:
-            answer = await message.reply_text(truncate(shown))
+            answer = await message.reply_text(truncate(shown), **options)
         else:
             answer = await context.bot.send_message(
                 chat_id=chat_id,
                 text=truncate(shown),
                 reply_to_message_id=reply_to_message_id,
+                **options,
             )
         delivered = True
         remember(chat_id, answer.message_id, shown)

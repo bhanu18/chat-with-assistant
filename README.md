@@ -126,28 +126,50 @@ Back up the data directory when moving the bot. Redis also stores queued message
 
 `.gitignore` excludes `.env`, environment variants, `data/`, local editor settings, database files, logs, and common private-key files. Keep credentials and personal data out of source files and examples. If you change `DATA_DIR`, ensure that location is also excluded from Git. Git ignores do not remove files or author information already present in commit history.
 
-## Review and export fine-tuning examples
+## Frontend accounts
 
-Run the review tool from the project root on the host with the Python environment above. Use a local, private `DATA_DIR` containing the bot's trusted `checkpoints.sqlite`. The default is `./data`. The tool runs independently of Telegram, Redis, the model and the worker. It does not start training or upload examples.
+Run `python -m frontend.server` on the host. The browser opens a local sign-in page. Send `/gmail` to the bot in a private Telegram chat and enter the single-use code within five minutes. Sign-in requires the bot and the same Redis database. Gmail configuration is only needed to connect a mailbox.
+
+- **Users** on the bot's allowlist see **My connections** for their own Telegram ID. Removing a user blocks their next authenticated request.
+- **Admins** listed in `OWNER_TELEGRAM_IDS` also see **All connections**. The overview shows masked Gmail addresses, permissions and connection status, including saved grants for removed users. Only the linked user can change a grant.
+- Sessions last 30 minutes. Use **Sign out** before handing over the browser. The frontend stays on the host computer. Anyone with access to the host files and shell can run the local admin tool.
+
+Use `python -m frontend.server --admin` on the host for a local, read-only overview of **All connections**. This session has no Telegram identity and cannot change Gmail grants. The server listens on `127.0.0.1` on a temporary port. Keep the admin tab private.
+
+### Frontend architecture
+
+`frontend/server.py` launches FastAPI with Uvicorn, serves the three public assets and checks the host, origin and session for API requests. The frontend does not read chat checkpoints or training exports.
+
+New API routes default to admin-only. `POST /api/login` exchanges a private Telegram code for an in-memory session. `POST /api/session` identifies the signed-in account and `POST /api/logout` revokes the session and its pending grant. `POST /api/connections` lists connection metadata for admins. `POST /api/gmail` derives the linked user from the session. The OAuth redirect to `GET /api/gmail/callback` requires the expected loopback host and one-time state.
+
+## Connect Gmail
+
+Gmail is optional. Each allowed Telegram user can connect one active account from a trusted computer running the local frontend. Both the host and worker need the same data directory, encryption key and Google client. The frontend also needs the bot's Redis database, normally `redis://127.0.0.1:6379/0` on the host.
+
+1. In [Google Cloud](https://console.cloud.google.com/), enable the Gmail API for your project. Configure Google Auth Platform, select the External audience and add your Google account as a test user. Create a [Desktop app OAuth client](https://developers.google.com/identity/protocols/oauth2/native-app). Add the client ID and secret to the project `.env` as `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET`.
+2. In the host Python environment, run the following from the repository root. The key initializer sets `GMAIL_TOKEN_ENCRYPTION_KEY` in `.env` without displaying or replacing an existing key. Back it up securely.
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+python -m scripts.gmail_key
+docker compose up -d --build
 python -m frontend.server
 ```
 
-The command starts the local server and opens the UI. Review and export examples in the browser. No Node installation or frontend build is needed.
+3. Sign in with your private `/gmail` code, open **My connections** and choose **Connect Gmail**. Keep the frontend running until you return from Google. Check the Telegram ID and Google address before confirming. Sign out when done.
+4. Try “Show my unread emails” and “Summarize the first one.” Search returns 10 messages by default and at most 20. Thread reads include the latest 20 messages with up to 6,000 characters each. Long results use bounded previews. Attachments are skipped.
+5. For drafts, choose **Enable drafts** in **My connections**. Select the same Google account. Ask “Draft a reply to the last email saying I can attend.” Check every part of the Telegram preview. **Save draft** creates one Gmail draft, **Cancel** discards it, and unused proposals expire after ten minutes. Send manually in Gmail. If a save times out, check Drafts before retrying.
 
-1. Choose a private chat by its masked ID in the top right. In **Recent**, change **Last 20 inputs** to any number from 1 to 100 and press Enter. Changing the window clears the current selection.
-2. Review the **Recent** pairs, newest first. Switch to **JSONL** to see exactly what one line will contain. Check permission, personal details, completeness and accuracy. Leave sensitive or context-dependent examples unchecked.
-3. Select the pairs to keep, click **Export selected**, then confirm. Each account has its own file under `DATA_DIR/fine-tuning/`. The footer shows the relative path. The tool merges selections without duplicating identical pairs. No future turns are automatically included.
-4. **Saved** shows the file contents. Select rows and confirm **Remove selected** to remove them from the file. Removing the last row leaves an empty file. Chat history is unchanged. Use refresh for new turns and reload the tab for new chats. Close the tab and press Ctrl+C in the terminal when done.
+### Permissions, retention and troubleshooting
 
-The server binds only to `127.0.0.1` on a temporary port and requires a session key. Use a trusted browser profile. The UI is for the local operator with access to the database. Account separation groups examples by private chat and does not provide separate logins.
+- The first grant requests `gmail.readonly`. Drafts add `gmail.compose`, which [also permits sending](https://developers.google.com/workspace/gmail/api/auth/scopes). The worker's only mail write is draft creation. The approval button is bound to the private Telegram user and the current connection.
+- Use **My connections** to reconnect, switch accounts or disconnect. Disconnect removes the local credential. Revoke the grant in [Google Account connections](https://myaccount.google.com/connections) if desired. Google [expires external Testing grants after seven days](https://developers.google.com/identity/protocols/oauth2#expiration) for these scopes. For longer use, review Google's restricted scope requirements, move the OAuth audience to Production when appropriate, and reauthorize.
+- Keep the host and browser profile private. Anyone with access to the host data files can read local conversations. Credential files under `DATA_DIR/gmail` are encrypted. Local checkpoints, Redis jobs, recent replies and Telegram may contain email text. Disconnecting leaves chat history intact. Keep the per-user Gmail directory in place to retain tracing protection. LangSmith stays disabled for linked private chats, including after disconnect. Email turns are excluded from training review and proactive context. The configured model still processes email, so use a trusted endpoint.
+- If pairing fails, check the host Redis URL, test-user list, OAuth client type and shared key. Request a fresh code after expiry. Recreate the worker and restart the frontend after changing `.env`. Restore the original encryption key if files cannot be decrypted.
 
-### Terminal review and export
+## Review and export fine-tuning examples from the terminal
 
-From the project root, run `python -m scripts.finetune` for help. This CLI works independently of the browser server.
+Run `python -m scripts.finetune` from the project root for help. The CLI reads the trusted `checkpoints.sqlite` in `DATA_DIR` (default `./data`). It works offline without the frontend, Telegram or Redis. It does not start training or upload examples.
 
 ```powershell
 python -m scripts.finetune --list
@@ -158,7 +180,7 @@ python -m scripts.finetune --account $account --limit 40 --export example-key-1 
 
 Copy the account key from the masked list. The preview prints eligible pairs newest first. Check each pair for permission, privacy and accuracy, then replace the example keys with the ones you approved. Keep the same limit for preview and export. Only `--export` writes to the account's JSONL file. Avoid previewing private chats in a shared terminal.
 
-`--format pairs` is the default and keeps the existing user/assistant JSONL files and review UI unchanged.
+`--format pairs` is the default. It saves selected user and assistant message pairs under `DATA_DIR/fine-tuning/<account-key>.jsonl`.
 
 ### Trajectory export for local tool-calling fine-tuning
 
@@ -175,15 +197,9 @@ python -m scripts.finetune --account $account --format trajectory --limit 0 --ev
 
 Keep trajectory files private. Ordinary `https://` links are allowed in tool messages and search or scrape arguments so lookup turns are not discarded, while credentials, contact details, local paths and reasoning tags are still rejected. Examples over 2,048 estimated tokens are skipped. Review every record before training.
 
-### Frontend architecture
-
-`frontend/server.py` launches FastAPI with Uvicorn, serves the three public assets and checks the host, origin and session for API requests. The server can start without a conversation database. `frontend/api/finetune.py` handles `POST /api/finetune` and loads the exporter in `scripts/finetune/` on demand.
-
-Register additional FastAPI routers in `create_app` under their own `/api/` paths. Future Google connections should be scoped to each Telegram user. A masked chat key selects a dataset and does not verify who owns a Telegram account. Google sign-in is not implemented yet.
-
 ### Inspect the saved file
 
-Open **Saved**, choose an example and switch to **JSONL** to inspect its saved row. To review the entire file, open the path shown in the footer under `DATA_DIR` in a local text editor.
+Open `DATA_DIR/fine-tuning/<account-key>.jsonl` in a local text editor to inspect the exported pairs.
 
 Each UTF-8 line contains one standalone user/assistant pair. Embedded line breaks are escaped.
 
@@ -228,3 +244,62 @@ Focused memory checks run with `python -m unittest tests.test_memory`. They cove
 The benchmark never executes captured tools or writes to the conversation databases. `--server` uses the configured model server's template/tokenizer endpoints. Without it, counts are conservative estimates. Add `--summarize` only to also run isolated summary inference. Private captured requests remain under ignored `data/`.
 
 See [AGENTS.md](AGENTS.md) for implementation contracts and [docs/architecture.md](docs/architecture.md) for architecture and message-flow diagrams.
+
+## Proactive Telegram suggestions
+
+Off by default. Set `PROACTIVE_ENABLED=true` in `.env` and recreate both bot and worker.
+Keep `PROACTIVE_OWNER_ONLY=true` for private owner chats. Setting it to false includes
+allowlisted private users. Group activity never enables a suggestion. A user needs
+a private update while enabled and a text conversation in their checkpoint.
+
+The bot checks every 30 minutes by default. After two hours of inactivity each
+check has a 15% chance of queuing an evaluation when the worker is idle.
+The worker enforces 09:00–22:00 in the profile timezone (default Asia/Bangkok).
+Equal start and end times allow all day. Overnight ranges work too. The default
+limit is two deliveries per local day, six hours apart, doubled to twelve hours
+when there has been no private interaction since the last suggestion.
+
+The worker uses one tool-free model call with up to 512 completion tokens and a
+90-second deadline. A queued chat interrupts evaluation. The model sees bounded
+text from the same thread, private facts, profile and previous topics. It can
+decline. Invalid decisions and exact case-insensitive repeats of the last ten
+topics or messages are skipped. The bot checks activity and access again before
+sending. Only confirmed deliveries are queued for insertion into chat history.
+Internal prompts never enter chat history. Redis stores per-user activity,
+delivery counters and the last ten suggestions under `proactive:user:<id>`.
+Telegram delivery and Redis persistence are separate operations. An interruption
+between them can leave a delivered suggestion missing from history or counters.
+
+### Quick local check
+
+Run from the project root in PowerShell.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_proactive -v
+.\.venv\Scripts\python.exe -m unittest discover -s tests
+```
+
+For a temporary owner-only smoke test, set these values in `.env` with your
+model server running. This can send a real Telegram message.
+
+```dotenv
+PROACTIVE_ENABLED=true
+PROACTIVE_OWNER_ONLY=true
+PROACTIVE_CHECK_INTERVAL_MINUTES=1
+PROACTIVE_TRIGGER_PROBABILITY=1
+PROACTIVE_MIN_INACTIVITY_MINUTES=1
+PROACTIVE_ACTIVE_START=00:00
+PROACTIVE_ACTIVE_END=00:00
+PROACTIVE_MAX_MESSAGES_PER_DAY=1
+```
+
+```powershell
+docker compose up -d --build
+docker compose logs -f bot worker | Select-String 'Proactive|Background job'
+```
+
+1. Send a private message about an unfinished task, such as "I still need to compare two indexes for my slow query tomorrow." Wait for the normal reply and leave the chat idle for two scheduler ticks.
+2. Look for `Proactive evaluation started`. Probability 1 guarantees the random gate passes. Silence remains a valid model decision. A busy worker, cooldown or daily cap can also skip inference.
+3. If a suggestion arrives, reply "Can you explain that idea?" and check that the answer uses the delivered suggestion. Confirm no second suggestion arrives that local day.
+4. During another eligible evaluation, send an ordinary message. Check that it gets a normal answer without a stale suggestion. Group and non-owner chats should receive no proactive messages.
+5. Restore the defaults from `.env.example` or set `PROACTIVE_ENABLED=false`. Run `docker compose up -d` to apply the change. Redis counters survive a container restart.

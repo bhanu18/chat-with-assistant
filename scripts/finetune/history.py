@@ -92,9 +92,18 @@ _WRAPPED = re.compile(
 )
 
 
+def _review_window(history, limit):
+    from agents.email_context import split_history
+    regular, mail, _ = split_history(history)
+    starts = [m for m in history if isinstance(m, HumanMessage)][-limit:]
+    selected = {id(m) for m in starts}
+    return (regular, [i for i, m in enumerate(regular) if id(m) in selected],
+            sum(id(m) in selected for m in mail))
+
+
 def recent_pairs(history: list[BaseMessage], limit: int) -> list[tuple[str, str]]:
     """Use the last N human inputs, even when some have no eligible reply."""
-    starts = [i for i, message in enumerate(history) if isinstance(message, HumanMessage)][-limit:]
+    history, starts, _ = _review_window(history, limit)
     pairs = []
     for start, end in zip(starts, starts[1:] + [len(history)]):
         user = history[start]
@@ -247,11 +256,11 @@ def _trajectory_turn(turn: list[BaseMessage], max_tool_chars: int) -> tuple[list
 
 
 def recent_trajectories(history: list[BaseMessage], limit: int,
-                        max_tool_chars: int = 800) -> list[tuple[str, list[dict], list[str]]]:
+                        max_tool_chars: int = 800, *, counts=None) -> list[tuple[str, list[dict], list[str]]]:
     """Use the last N human inputs. ``limit`` 0 keeps every eligible turn."""
-    starts = [i for i, message in enumerate(history) if isinstance(message, HumanMessage)]
-    if limit:
-        starts = starts[-limit:]
+    history, starts, skipped = _review_window(history, limit)
+    if counts is not None:
+        counts["gmail"] = skipped
     trajectories = []
     for start, end in zip(starts, starts[1:] + [len(history)]):
         question = _eligible_question(history[start])

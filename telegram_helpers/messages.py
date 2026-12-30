@@ -6,6 +6,7 @@ from typing import Any
 
 from telegram import Message
 
+from model.telegram_quotes import QUOTE_END, QUOTE_HEADER, safe_quote
 from telegram_helpers.recent import QUOTE_LIMIT
 from telegram_helpers.uploads import is_audio_upload, is_image_upload, is_pdf_upload, is_video_upload
 
@@ -41,9 +42,9 @@ def media_kind(message: Message) -> str:
 
 
 def message_label(message: Message) -> str:
-    kind = media_kind(message)
     if message.text:
         return message.text
+    kind = media_kind(message)
     if message.caption:
         return f"[{kind}] {message.caption}" if kind else message.caption
     if kind == "pdf" and message.document is not None:
@@ -59,10 +60,10 @@ def quoted_context(message: Message) -> str:
     replied = message.reply_to_message
     if replied is None:
         return ""
-    body = message_label(replied).strip() or "[message]"
+    body = safe_quote(message_label(replied).strip() or "[message]")
     if len(body) > QUOTE_LIMIT:
         body = body[: QUOTE_LIMIT - 1] + "…"
-    return f"The user is replying to this message:\n---\n{body}\n---"
+    return f"{QUOTE_HEADER}{body}{QUOTE_END}"
 
 
 def forward_note(message: Message) -> str:

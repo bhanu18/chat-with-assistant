@@ -1,108 +1,152 @@
 * { box-sizing: border-box }
-:root { --ink:#192a32; --muted:#60717b; --line:#dce3e5; --teal:#087261; --mint:#e8f6f1 }
-body { margin:0; color:var(--ink); background:#f6f8f9; font:15px/1.5 "Segoe UI",system-ui,sans-serif }
+:root { --ink:#172d33; --muted:#576c71; --line:#dce5e4; --teal:#076e62; --mint:#e6f6f1 }
+body { margin:0; color:var(--ink); background:#f5f8f7; font:15px/1.5 "Segoe UI",system-ui,sans-serif }
 svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none }
 .symbols { position:absolute; width:0; height:0 }
 [hidden] { display:none !important }
-button, input, select { color:inherit; font:inherit }
-button, select, input[type=checkbox] { cursor:pointer }
-button { border:0; padding:0; display:inline-flex; align-items:center; justify-content:center; gap:9px; background:none; font-size:14px; font-weight:600 }
+button, input { color:inherit; font:inherit }
+button { cursor:pointer; border:0; padding:0; display:inline-flex; align-items:center; justify-content:center; gap:9px; background:none; font-size:14px; font-weight:600 }
 button:disabled { opacity:.5; cursor:default }
 button:hover:enabled { color:var(--teal) }
 :focus-visible { outline:3px solid #49a497; outline-offset:-3px }
-.wrap { width:min(1220px,92%); margin:auto }
+.wrap { width:min(1140px,92%); margin:auto }
 header { background:white; border-bottom:1px solid var(--line) }
-.bar, .brand, .local, .picker, .heading, .toolbar, .detailHead, .switch, .detailFoot, footer, .search, .avatar, .detailFoot label { display:flex; align-items:center }
+.bar, .brand, .local, .heading, .switch, footer, .search, .avatar { display:flex; align-items:center }
 .bar { height:72px; gap:11px; font-size:19px; letter-spacing:-.6px }
-.brand { background:var(--teal); color:white; width:35px; height:35px; justify-content:center; border-radius:10px }
+.brand { background:#09544d; color:#c6fae6; width:35px; height:35px; justify-content:center; border-radius:10px }
 .brand svg { width:22px; height:22px }
-.local,.picker { gap:8px; font-size:14px; font-weight:500; letter-spacing:0 }
-.local { color:var(--teal); margin-left:auto; margin-right:15px }
-.picker { position:relative; border:1px solid var(--line); border-radius:9px; min-width:180px }
-.picker svg { position:absolute; left:12px; pointer-events:none }
-.picker svg:last-child { left:auto; right:10px; width:15px }
-select { appearance:none; padding:9px 35px 9px 38px; background:transparent; border:none; width:100% }
-.heading,.detailFoot { justify-content:space-between; gap:14px }
-.heading { margin:34px 0 21px }
+.local { gap:8px; font-size:14px; font-weight:500; letter-spacing:0; color:var(--teal); margin-left:auto; margin-right:15px }
+.heading { justify-content:space-between; gap:14px; margin:42px 0 26px }
 h1, h2, p { margin:0 }
 h1 { font-size:32px; font-weight:650; line-height:1.25; letter-spacing:-1.15px; margin-bottom:6px }
-.heading p, .toolbar, footer, dialog p { color:var(--muted) }
+.heading p, footer { color:var(--muted) }
 .primary { color:white; background:var(--teal); border-radius:9px; padding:11px 17px; white-space:nowrap }
 .primary:hover:enabled { color:white; background:#085b4f }
 .primary:disabled { opacity:.68 }
 .primary.danger { background:#a63734 }
 .primary.danger:hover:enabled { background:#812925 }
-#count,.toolbar span { font-size:12px; padding:1px 7px; border-radius:6px; font-variant-numeric:tabular-nums }
-#count { background:#ffffff32 }
-.toolbar { gap:25px; border-bottom:1px solid var(--line); margin-bottom:20px }
-.toolbar button { height:48px; border-bottom:2px solid transparent; margin-bottom:-1px }
-.toolbar span { background:#e7ecef }
-.toolbar [aria-pressed=true] { color:var(--teal); border-color:var(--teal) }
-.toolbar [aria-pressed=true] span { background:#d7efe7 }
-#scope { margin-left:auto; font-size:13px; white-space:nowrap }
-#limit { width:56px; padding:4px; border:1px solid var(--line); border-radius:6px; color:var(--ink) }
-#refresh { margin-left:auto; padding:0 5px }
-#scope:not([hidden]) + #refresh { margin-left:-12px }
-.workspace { height:clamp(390px,calc(100dvh - 325px),850px); display:grid; grid-template-columns:32% 1fr; gap:20px }
-aside, article { display:flex; flex-direction:column; min-width:0; min-height:0; background:white; border:1px solid var(--line); border-radius:14px; overflow:hidden; box-shadow:0 2px 4px #192a3204 }
 .search { margin:15px; padding-left:11px; color:var(--muted); gap:8px; border:1px solid var(--line); border-radius:8px }
 .search:focus-within { border-color:var(--teal) }
 .search input { border:0; padding:9px 10px 9px 0; width:100%; outline:none; font-size:14px; background:transparent }
-#list, #content { overflow:auto; scrollbar-width:thin; flex:1 }
-#list { border-top:1px solid var(--line) }
-.row { display:flex; align-items:center; padding:0 17px; gap:13px; border-bottom:1px solid #edf0f2; border-left:3px solid transparent }
-.row:hover { background:#f7faf9 }
-.row.active { background:var(--mint); border-left-color:var(--teal) }
-.row button { flex:1; min-width:0; padding:16px 0; text-align:left; display:block }
-.row span { display:block; text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
-.row span + span { color:var(--muted); font-weight:400; margin-top:4px; font-size:13px }
-input[type=checkbox] { width:16px; height:16px; flex:none; margin:0; accent-color:var(--teal) }
-.detailHead,.detailFoot { padding:15px 23px; gap:8px; border-bottom:1px solid var(--line); font-size:14px }
 .switch { background:#f0f3f5; padding:3px; border-radius:9px; gap:2px }
 .switch button { padding:5px 13px; font-size:13px; color:var(--muted); border-radius:7px }
 .switch [aria-pressed=true] { background:white; color:var(--ink); box-shadow:0 1px 3px #1a323522 }
-#position { margin-left:auto; margin-right:5px; color:var(--muted); font-variant-numeric:tabular-nums; font-size:13px }
-#prev,#next { width:32px; height:32px; border-radius:7px; border:1px solid var(--line) }
-#prev svg { transform:rotate(90deg) }
-#next svg { transform:rotate(-90deg) }
-#content { padding:0 28px; overflow-wrap:anywhere }
-#pair section { display:flex; gap:15px; padding:26px 0 }
-#pair section + section { border-top:1px solid #e7edee }
 .avatar { justify-content:center; width:34px; height:34px; flex:none; color:#465dac; background:#edf0fc; border-radius:10px }
 .green { color:var(--teal); background:#dff4ec }
 h2 { font-size:15px; font-weight:650; margin:4px 0 8px }
-#pair p { line-height:1.65; white-space:pre-wrap }
-pre { white-space:pre-wrap; font-size:14px; line-height:1.65; margin:26px 0 }
-.detailFoot { border-top:1px solid var(--line); border-bottom:none; padding-block:18px }
-.detailFoot label { font-weight:600; gap:9px; cursor:pointer }
-#clear, #cancel { color:var(--muted) }
 footer { font-size:13px; gap:8px; padding:19px 0; flex-wrap:wrap }
 footer svg { color:var(--teal) }
-code { margin-left:auto; overflow-wrap:anywhere }
-#status, #empty, .notice { padding:18px; text-align:center; color:var(--muted) }
-#status { margin-bottom:14px; padding:9px; background:var(--mint); color:var(--teal); border-radius:8px }
-#status.error { background:#fff0ec; color:#943528 }
-dialog { border:none; border-radius:16px; color:inherit; width:min(460px,92%); padding:26px }
-dialog::backdrop { background:#10232f65 }
-dialog h2 { font-size:21px }
-dialog div { display:flex; gap:24px; justify-content:flex-end; margin-top:25px }
+.secondary { border:1px solid #d2dedd; background:white; padding:9px 14px; border-radius:9px; box-shadow:0 1px 2px #173a380a }
+.secondary:hover:enabled { background:#f9fcfb; border-color:#9dbfba }
+.secondary svg { width:16px }
+#identity, nav .wrap, .trust, .provider, #gmail-actions, .filters, .badge { display:flex; align-items:center }
+#identity { margin-left:auto; gap:10px; font-size:14px; letter-spacing:0 }
+#identity-id { display:block; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
+#logout { border-left:1px solid var(--line); padding:6px 0 6px 22px; margin-left:12px; color:var(--muted) }
+#logout:hover { color:var(--teal) }
+nav { background:white; border-bottom:1px solid var(--line) }
+nav .wrap { gap:32px }
+nav button { padding:16px 2px; color:var(--muted); border-bottom:3px solid transparent; margin-bottom:-1px }
+nav [aria-pressed=true] { border-color:var(--teal); color:var(--teal) }
+nav svg { width:17px }
+
+/* Telegram sign-in */
+#login { min-height:calc(100dvh - 73px); padding:40px 5% 8vh; display:grid; place-items:center }
+.signin, .panel { background:white; border:1px solid var(--line); border-radius:16px; overflow:hidden; box-shadow:0 3px 8px #12363206 }
+.signin { display:grid; grid-template-columns:46% 54%; width:min(880px,100%); border-radius:22px; box-shadow:0 18px 60px #193e3510,0 4px 12px #193e3506 }
+.landscape { width:100%; height:100%; min-height:460px; fill:initial; stroke:none }
+form { padding:48px clamp(36px,4.3vw,62px); align-self:center }
+form h1 { font-size:30px; margin-bottom:12px }
+form p, small, .provider p, #gmail-info { color:var(--muted) }
+form b { color:var(--teal); font-weight:600 }
+form label { display:block; margin:28px 0 7px; font-weight:600; font-size:14px }
+#gmail-code { width:100%; border:1px solid #c9d7d5; border-radius:9px; padding:12px 14px; font-size:16px; letter-spacing:.1em; text-transform:uppercase }
+#gmail-code::placeholder { text-transform:none; letter-spacing:0; color:#708286; font-size:15px }
+form button { display:flex; width:100%; margin:22px 0 18px; min-height:46px }
+small { font-size:13px; margin-top:7px; display:block }
+.trust { gap:6px; justify-content:center }
+.trust svg { width:15px; color:var(--teal) }
+[role=alert]:not(:empty) { font-size:14px; color:#a63734; margin-top:12px }
+
+/* All connections */
+.filters { justify-content:space-between; gap:14px; padding:20px 24px }
+.filters .search { margin:0; width:min(350px,100%) }
+.filters .switch button { padding:7px 14px }
+.search input { min-width:0 }
+table { width:100%; border-collapse:collapse; text-align:left; font-size:14px }
+th, td { padding:18px 24px; border-block:1px solid var(--line) }
+th { color:var(--muted); background:#f8faf9; font-weight:600; padding-block:12px; font-size:13px }
+td:first-child { font-weight:600; font-variant-numeric:tabular-nums }
+td:nth-child(3) { overflow-wrap:anywhere; max-width:300px }
+td svg { vertical-align:middle; margin-right:9px }
+tbody tr:hover { background:#fbfdfc }
+#inventory-info { color:var(--muted); font-size:13px; padding:16px 24px }
+.badge { width:max-content; border-radius:20px; color:#55646c; background:#f0f3f5; font-size:12px; padding:5px 10px; font-weight:600; gap:6px }
+.badge::before { content:""; width:6px; height:6px; background:currentColor; border-radius:50% }
+.badge.read, .badge.drafts { color:#087356; background:var(--mint) }
+.badge.unavailable { background:#fdf1df; color:#965718 }
+
+/* Personal connections */
+#mine { max-width:790px }
+#gmail { padding:30px }
+.provider { gap:16px }
+.mail-icon { display:grid; place-items:center; width:50px; height:50px; border-radius:13px; border:1px solid var(--line); flex:none }
+.mail-icon svg { width:28px; height:28px }
+.provider h2 { font-size:20px; letter-spacing:-.5px; margin:0 }
+.provider p { font-size:14px; overflow-wrap:anywhere }
+.provider .badge { margin-left:auto }
+#gmail-info { white-space:pre-line; overflow-wrap:anywhere; margin:22px 0; max-width:62ch; line-height:1.65 }
+#gmail-actions { flex-wrap:wrap; gap:12px; border-top:1px solid var(--line); justify-content:flex-end; padding-top:22px; margin-top:22px }
+.remove, .remove:hover:enabled { color:#a63734; margin-right:auto; padding:9px 0 }
+.remove:hover { text-decoration:underline }
+
+@media(max-width:950px) {
+  th, td { padding-inline:14px }
+}
 @media(max-width:800px) {
-  .heading { flex-wrap:wrap; margin:22px 0 12px }
-  .workspace { height:auto; grid-template-columns:1fr; gap:12px }
-  aside { height:245px }
-  article { height:540px }
-  .bar { font-size:16px; gap:6px }
-  .local { display:none }
-  .picker { margin-left:auto; min-width:0; max-width:55%; font-size:12px }
-  .picker svg:first-child { display:none }
-  select { padding-left:8px; padding-right:25px }
-  #content { padding:0 16px }
-  .detailHead,.detailFoot { padding:12px; gap:5px }
+  .heading { flex-wrap:wrap; margin:26px 0 20px }
+  .bar { font-size:16px; gap:7px; height:64px }
+  #login { min-height:calc(100dvh - 65px); padding:24px 4% }
+  .signin { display:block; max-width:460px }
+  .landscape { display:block; min-height:0; height:155px }
+  .trail { display:none }
+  form { padding:28px }
   .switch button { padding:5px 7px }
-  h1 { font-size:26px }
-  .toolbar { gap:15px }
-  #scope { font-size:12px }
+  h1, form h1 { font-size:26px }
   footer { display:block }
   footer svg { vertical-align:middle }
-  code { display:block; margin:10px 0 }
+  .filters { flex-wrap:wrap; padding:16px }
+  .filters .search { width:100% }
+  .filters .switch { width:100% }
+  .filters .switch button { flex:1; padding:7px }
+  thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+  tbody { display:block }
+  tbody tr { display:grid; grid-template-columns:1fr auto; align-items:center; gap:6px; padding:16px; border-block:1px solid var(--line) }
+  tbody tr + tr { border-top:0 }
+  td { padding:0; border:0 }
+  td:nth-child(2), td:nth-child(4) { text-align:right; color:var(--muted); font-size:13px }
+  td:last-child { grid-column:2; grid-row:1; justify-self:end }
+  td:nth-child(2) { grid-column:1; grid-row:2; text-align:left }
+  td:nth-child(3), td:nth-child(4) { grid-row:3 }
+  #inventory-info { padding:15px }
+}
+@media(max-width:600px) {
+  .local { margin-right:0; font-size:12px }
+  #identity { gap:6px; font-size:13px }
+  #identity .avatar, nav svg, #logout svg { display:none }
+  #logout { padding-left:10px; margin-left:4px; font-size:12px }
+  .bar:has(#identity:not([hidden]))>strong { display:none }
+  nav .wrap { gap:8px; justify-content:space-between }
+  nav button { font-size:13px; padding:12px 0; line-height:1.35 }
+  form { padding:24px 20px }
+  .landscape { height:135px }
+  .heading p { font-size:14px }
+  #mine .heading, #all .heading { position:relative }
+  #mine h1, #all h1 { padding-right:45px; margin-bottom:12px }
+  .heading .secondary { position:absolute; right:0; top:0; font-size:0; gap:0; padding:8px }
+  #gmail { padding:18px }
+  .provider { flex-wrap:wrap; gap:10px }
+  .provider .badge { margin-left:0 }
+  .provider>div { max-width:calc(100% - 64px) }
+  #gmail-actions button { width:100% }
 }

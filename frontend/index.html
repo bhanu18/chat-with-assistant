@@ -3,88 +3,122 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Training examples · Dataset studio</title>
+  <title>Chat with Agent</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
 </head>
 <body>
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="bot" viewBox="0 0 24 24"><path d="M5 4h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-9l-5 3v-3a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z" fill="currentColor" stroke="none"/><path d="M9 10v3m6-3v3" stroke="#09544d" stroke-width="2.5"/></symbol>
+  <symbol id="mail" viewBox="0 0 24 24" stroke="none"><path fill="#4285f4" d="M1 7h5v14H3q-2 0-2-2z"/><path fill="#34a853" d="M23 7h-5v14h3q2 0 2-2z"/><path fill="#ea4335" d="m6 4 6 4.5L18 4v6l-6 4.5L6 10z"/><path fill="#c5221f" d="M1 6Q1 1 6 4v6L1 6.25z"/><path fill="#fbbc04" d="M23 6q0-5-5-2v6l5-3.75z"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="exit" viewBox="0 0 24 24"><path d="M10 3H4v18h6m0-9h11m-5-5 5 5-5 5"/></symbol>
   <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
   <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2"/></symbol>
   <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
-  <symbol id="star" viewBox="0 0 24 24"><path d="M10 4q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9ZM19 2v6m-3-3h6"/></symbol>
-  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
-  <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
-  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></symbol>
   <symbol id="reload" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-2 8m2-14v6h-6"/></symbol>
   <symbol id="find" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
   <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"/></symbol>
 </svg>
 <header><div class="wrap bar">
-  <span class="brand"><svg><use href="#stack"/></svg></span><strong>Dataset studio</strong>
-  <span class="local"><svg><use href="#lock"/></svg>Local only</span>
-  <label class="picker"><svg><use href="#user"/></svg>
-    <select id="account" aria-label="Telegram account"></select><svg><use href="#down"/></svg>
-  </label>
+  <span class="brand"><svg><use href="#bot"/></svg></span><strong>Chat with Agent</strong>
+  <span class="local" id="local"><svg><use href="#lock"/></svg>Local only</span>
+  <div id="identity" hidden>
+    <span class="avatar green"><svg><use id="role-icon" href="#user"/></svg></span>
+    <div><strong id="role"></strong><span id="identity-id"></span></div>
+    <button id="logout"><svg><use href="#exit"/></svg>Sign out</button>
+  </div>
 </div></header>
-<main class="wrap">
+<main>
+<section id="login" hidden>
+  <div class="signin">
+    <svg class="landscape" viewBox="0 0 400 460" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#99d6d2"/><stop offset=".68" stop-color="#fff1c9"/></linearGradient>
+        <linearGradient id="hill" x2=".9" y2=".5"><stop stop-color="#327678"/><stop offset="1" stop-color="#519894"/></linearGradient>
+        <path id="pine" d="M0 0-4 13-2 12-7 23-4 22-10 35-5 33-12 46-2 44-2 53H2V44L12 46 5 33 10 35 4 22 7 23 2 12 4 13Z"/>
+        <g id="grove"><use href="#pine" transform="translate(0 15) scale(.8)"/><use href="#pine" x="14"/><use href="#pine" transform="translate(30 18) scale(.7)"/><use href="#pine" transform="translate(43 8) scale(.9)"/></g>
+      </defs>
+      <path fill="url(#sky)" d="M0 0h400v460H0z"/>
+      <circle cx="125" cy="231" r="65" fill="#ffb26d"/>
+      <path fill="#fff8e0" opacity=".65" d="M-8 155q21-3 30-11 10-8 28-4 16-18 38 0 11 8 47 15zm252 50q40-3 50-12 9-7 23-4 33-29 60-1 14-6 40-2v19zM26 219q18-7 34-6 16-14 39-1l40 7z"/>
+      <path fill="#87bab1" d="m0 214 70 48 34-11 25 8 50-29 22 8 45-24 52 24 32-11 70-15v135H0Z"/>
+      <path fill="url(#hill)" d="m0 255 35-12 80 45 44-7 32-17 34 5 41-15 15-12 25-5 21-21 73-36v183H0Z"/>
+      <path fill="#b3ded0" d="M70 304h265v119H52Z"/>
+      <path fill="#ffebbb" d="m124 305-37 3 49 1-21 3 50 2-72 3 46 1-36 5 73 1-63 4 30 2-41 9 69-2-20-4 38-2-15-9-16-5 22-4-42-8z"/>
+      <path fill="#277073" d="M0 247q61 7 119 43l65 13-184 3zm400-17q-55 14-81 35-39 32-120 38l201 3z"/>
+      <g fill="#185458">
+        <path d="m0 272 67 33 51 13L0 328zm400-24-69 33-23 20-117 22 209 13z"/>
+        <use href="#grove" transform="translate(295 276) scale(.65)"/><use href="#grove" transform="translate(328 244)"/><use href="#grove" transform="translate(370 210) scale(1.3)"/>
+      </g>
+      <g fill="#103f44">
+        <use href="#grove" transform="translate(0 211) scale(2.4)"/><use href="#grove" transform="translate(99 285) scale(1.2)"/>
+        <path d="M0 308q105 12 176 43t224 18v91H0Z"/>
+      </g>
+      <g fill="#082f35">
+        <use href="#grove" transform="translate(235 338) scale(1.5)"/><use href="#grove" transform="translate(298 275) scale(2.3)"/>
+        <path d="M0 442q120-4 228-48t172-34v100H0Z"/>
+      </g>
+      <path class="trail" d="M-8 102c100-71 129 89 196 54 40-21-15-57-24-23-11 41 64 3 86-14" fill="none" stroke="#267979" stroke-width="2" stroke-dasharray="6 7"/>
+      <path fill="#fff" d="m215 96 124-47-33 96-39-30-16 16-3-23z"/>
+      <path fill="#5b999c" d="m248 108 91-59-88 82z"/><path fill="#cce6df" d="m251 131 16-16 72-66-85 62z"/>
+      <path stroke="#286467" stroke-width="2" fill="none" d="M79 49q7-2 12 4 3-7 10-8m-47 20q6-1 10 3 3-5 9-6"/>
+    </svg>
+    <form id="signin-form">
+      <h1>Sign in with Telegram</h1>
+      <p>Send <b>/gmail</b> in your private chat with the bot, then enter the code it sends back.</p>
+      <label for="gmail-code">One-time code</label>
+      <input id="gmail-code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32" placeholder="12-character code">
+      <small>Codes expire after 5 minutes.</small>
+      <p id="login-error" role="alert"></p>
+      <button id="signin-button" class="primary">Sign in <svg><use href="#arrow"/></svg></button>
+      <small class="trust"><svg><use href="#shield"/></svg>Only sign in on a computer you trust.</small>
+    </form>
+  </div>
+</section>
+<nav id="navigation" aria-label="Admin workspace" hidden><div class="wrap">
+  <button id="nav-all"><svg><use href="#stack"/></svg>All connections</button>
+  <button id="nav-mine"><svg><use href="#link"/></svg>My connections</button>
+</div></nav>
+<section id="all" class="wrap" hidden>
   <div class="heading">
-    <div><h1>Training examples</h1>
-      <p>Review Telegram conversations and choose which pairs to save for fine-tuning.</p>
+    <div><h1>All connections</h1><p>Gmail access across Telegram accounts.</p></div>
+    <button class="secondary" id="reload-all"><svg><use href="#reload"/></svg>Refresh</button>
+  </div>
+  <div class="panel">
+    <div class="filters">
+      <label class="search"><svg><use href="#find"/></svg><input id="filter" type="search" placeholder="Search by ID or email domain" autocomplete="off" aria-label="Search by Telegram ID or email domain"></label>
+      <div class="switch" id="filters">
+        <button data-filter="all" aria-pressed="true">All</button>
+        <button data-filter="connected" aria-pressed="false">Connected</button>
+        <button data-filter="disconnected" aria-pressed="false">Disconnected</button>
+      </div>
     </div>
-    <button id="action" class="primary" disabled><svg><use id="actionIcon" href="#save"/></svg>
-      <span id="actionLabel">Export selected</span><span id="count">0</span>
-    </button>
+    <table aria-label="All Telegram connections">
+      <thead><tr><th>Telegram ID</th><th>Role</th><th>Gmail account</th><th>Access</th><th>Status</th></tr></thead>
+      <tbody id="accounts"></tbody>
+    </table>
+    <div id="inventory-info" role="status"></div>
   </div>
-  <div class="toolbar">
-    <button id="recent" aria-pressed="true">Recent <span>0</span></button>
-    <button id="saved" aria-pressed="false">Saved <span>0</span></button>
-    <label id="scope">Last <input id="limit" type="number" min="1" max="100" value="20"
-      required aria-label="Number of recent inputs"> inputs</label>
-    <button id="refresh" title="Refresh examples" aria-label="Refresh examples"><svg><use href="#reload"/></svg></button>
+  <footer><svg><use href="#lock"/></svg>Only the linked Telegram user can change a connection.</footer>
+</section>
+<section id="mine" class="wrap" hidden>
+  <div class="heading">
+    <div><h1>My connections</h1><p>Manage the services your Telegram assistant can use.</p></div>
+    <button class="secondary" id="reload-mine"><svg><use href="#reload"/></svg>Refresh</button>
   </div>
-  <div id="status" role="status" hidden></div>
-  <section class="workspace" aria-label="Review examples">
-    <aside>
-      <label class="search"><svg><use href="#find"/></svg>
-        <input id="search" type="search" placeholder="Search examples" aria-label="Search examples" autocomplete="off">
-      </label>
-      <div id="list"></div>
-    </aside>
-    <article>
-      <div class="detailHead">
-        <div class="switch">
-          <button id="chat" aria-pressed="true">Conversation</button>
-          <button id="json" aria-pressed="false">JSONL</button>
-        </div>
-        <span id="position"></span>
-        <button id="prev" aria-label="Previous example"><svg><use href="#down"/></svg></button>
-        <button id="next" aria-label="Next example"><svg><use href="#down"/></svg></button>
-      </div>
-      <div id="content" tabindex="0">
-        <div id="empty">Loading examples…</div>
-        <div id="pair" hidden>
-          <section><span class="avatar"><svg><use href="#user"/></svg></span>
-            <div><h2>User</h2><p id="question" dir="auto"></p></div></section>
-          <section><span class="avatar green"><svg><use href="#star"/></svg></span>
-            <div><h2>Assistant</h2><p id="answer" dir="auto"></p></div></section>
-        </div>
-        <pre id="raw" hidden></pre>
-      </div>
-      <div class="detailFoot">
-        <label><input id="select" type="checkbox"> Select example</label>
-        <button id="clear">Clear selection</button>
-      </div>
-    </article>
-  </section>
-  <footer><svg><use href="#shield"/></svg>
-    <span>Privacy filters are on. Check each pair for names, private details and accuracy.</span>
-    <code id="file"></code>
-  </footer>
+  <div class="panel" id="gmail">
+    <div class="provider"><span class="mail-icon"><svg><use href="#mail"/></svg></span>
+      <div><h2>Gmail</h2><p id="address"></p></div><span class="badge" id="gmail-status"></span>
+    </div>
+    <p id="gmail-info" role="status"></p>
+    <p id="gmail-error" role="alert"></p>
+    <div id="gmail-actions"></div>
+  </div>
+  <footer><svg><use href="#shield"/></svg>Gmail credentials are encrypted on this computer.</footer>
+</section>
 </main>
-<dialog id="confirm">
-  <h2 id="prompt"></h2><p id="explain"></p>
-  <div><button id="cancel">Cancel</button><button id="commit" class="primary"></button></div>
-</dialog>
 </body>
 </html>

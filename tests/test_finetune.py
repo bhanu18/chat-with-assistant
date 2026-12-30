@@ -9,13 +9,11 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from agents.reply import checkpoint_serializer
-from frontend.server import create_app, launch
 from scripts.finetune.__main__ import main as cli
 from scripts.finetune.exporter import Exporter, ReviewError
 from scripts.finetune.history import TRUNCATION_MARKER, recent_pairs, recent_trajectories
@@ -270,91 +268,15 @@ class ExportTests(unittest.TestCase):
         saved = (self.output / f"{account}.jsonl").read_text(encoding="utf-8")
         self.assertEqual(json.loads(saved), json.loads(line))
 
-    def test_cli_help_and_invalid_export_do_not_start_ui_or_read_chats(self):
-        with (patch("frontend.server.launch") as launch_ui,
-              patch("scripts.finetune.exporter.Exporter") as exporter,
+    def test_cli_help_and_invalid_export_do_not_read_chats(self):
+        with (patch("scripts.finetune.exporter.Exporter") as exporter,
               redirect_stdout(StringIO()) as output, redirect_stderr(StringIO())):
             cli([])
             self.assertIn("--list", output.getvalue())
             with self.assertRaises(SystemExit) as error:
                 cli(["--export", "example"])
             self.assertEqual(error.exception.code, 2)
-            launch_ui.assert_not_called()
             exporter.assert_not_called()
-
-    def frontend_client(self):
-        host = "127.0.0.1:8765"
-        app = create_app(self.folder, host=host, session="synthetic-session")
-        return TestClient(app, base_url="http://" + host,
-                          headers={"Origin": "http://" + host, "X-Session": "synthetic-session"})
-
-    def test_ui_starts_without_checkpoints_and_only_serves_public_assets(self):
-        frontend = Path(__file__).resolve().parents[1] / "frontend"
-        with self.frontend_client() as client:
-            for url, name in (("/", "index.html"), ("/app.js", "app.js"), ("/style.css", "style.css")):
-                response = client.get(url, headers={"X-Session": "", "Origin": ""})
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.content, (frontend / name).read_bytes())
-                self.assertEqual(response.headers["Cache-Control"], "no-store")
-            for url in ("/server.py", "/api/finetune.py", "/.env", "/docs", "/openapi.json"):
-                self.assertEqual(client.get(url).status_code, 404)
-            response = client.post("/api/finetune", json={"action": "accounts"})
-            self.assertEqual(response.status_code, 400)
-            self.assertIn("checkpoints.sqlite", response.json()["error"])
-        self.assertFalse(self.db.exists())
-
-    def test_ui_requires_local_origin_and_session(self):
-        self.seed("10001", pair())
-        with self.frontend_client() as client:
-            for headers in ({"Origin": "https://other.test"}, {"X-Session": "wrong"}, {"Host": "other.test"}):
-                response = client.post("/api/finetune", json={"action": "accounts"}, headers=headers)
-                self.assertEqual(response.status_code, 403)
-                self.assertEqual(response.headers["Cache-Control"], "no-store")
-            for payload in ({"action": "private-input"}, {"action": "preview", "account": ["private-input"]},
-                            {"action": "accounts", "unused": "private-input" * 3000}):
-                response = client.post("/api/finetune", json=payload)
-                self.assertEqual(response.status_code, 400)
-                self.assertNotIn("private-input", response.text)
-        self.assertFalse(self.output.exists())
-
-    def test_finetune_router_scopes_exports_and_respects_limit(self):
-        self.seed("10001", pair("older") + pair("latest"))
-        self.seed("10002", pair("separate"))
-        with self.frontend_client() as client:
-            def post(action, **fields):
-                response = client.post("/api/finetune", json={"action": action, **fields})
-                self.assertEqual(response.status_code, 200)
-                self.assertNotIn("10001", response.text)
-                return response.json()
-
-            first, second = post("accounts")
-            default = post("preview", account=first)
-            self.assertEqual(default["limit"], 20)
-            self.assertEqual(len(default["recent"]), 2)
-            for invalid in (0, 101, 1.5, True):
-                response = client.post("/api/finetune", json={
-                    "action": "preview", "account": first, "limit": invalid,
-                })
-                self.assertEqual(response.status_code, 400)
-            recent = post("preview", account=first, limit=1)["recent"]
-            key, = recent
-            self.assertIn("latest", recent[key])
-            saved = post("export", account=first, keys=[key], limit=1)["saved"]
-            self.assertEqual(saved, recent)
-            self.assertFalse(post("preview", account=second)["saved"])
-            self.assertFalse(post("remove", account=first, keys=[key])["saved"])
-
-    def test_server_starts_without_loading_the_exporter(self):
-        with (patch.dict(os.environ, {"DATA_DIR": str(self.folder)}),
-              patch("frontend.server.load_dotenv"),
-              patch("frontend.server.webbrowser.open", return_value=True),
-              patch("frontend.server.uvicorn.Server.run") as run,
-              patch("scripts.finetune.exporter.Exporter") as exporter):
-            launch()
-            run.assert_called_once()
-            self.assertEqual(len(run.call_args.kwargs["sockets"]), 1)
-            exporter.assert_not_called()
-        self.assertFalse(self.db.exists())
 
 
 def reply_turn(text="A short poem.", call_id="reply"):

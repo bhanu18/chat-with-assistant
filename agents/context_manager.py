@@ -21,6 +21,7 @@ from langchain_core.messages import AIMessage, SystemMessage, ToolMessage, conve
 from langgraph.types import Command
 
 from agents.history import HistoryCompactor, latest_human
+from agents.email_context import EMAIL, allowed_in_mail, email_allowed, ordinary, safe_history, split_history
 from agents.reply import Block, TelegramReply, render_reply
 from model.retries import FINAL_LIMIT, FINAL_RESERVE, active_metrics
 from agents.token_budget import ContextBudgetError, TokenCounter, clip, dump, estimate
@@ -35,6 +36,7 @@ VERIFICATION_SKILL = "reasoning-verification"
 
 
 class ContextState(SummarizationState):
+    gmail_files: NotRequired[dict]
     discovered_tools: NotRequired[list[str]]
     compact_requested: NotRequired[bool]
 
@@ -46,6 +48,7 @@ class ContextManager:
         self.selector = ToolSelector()
         path = Path(__file__).resolve().parents[1] / "skills" / VERIFICATION_SKILL / "SKILL.md"
         self.verification = path.read_text(encoding="utf-8").partition("\n---\n")[2].strip()
+        self.email_skill = (path.parents[1] / "email" / "SKILL.md").read_text(encoding="utf-8").partition("\n---\n")[2].strip()
         if not self.verification:
             raise ValueError("Missing reasoning verification skill body")
         self.history = HistoryCompactor(config)
@@ -70,6 +73,8 @@ class ContextManager:
     def prepare(self, request: Any) -> Any:
         self.available_tools = list(request.tools)
         raw = list(request.messages)
+        regular, mail, is_mail = split_history(raw)
+        raw = safe_history(mail if is_mail else regular)
         latest = latest_human(raw)
         text = body_text(raw[latest].content) if raw else ""
         profile = self.config.profiles[self.selector.task_type(text)]
@@ -78,11 +83,16 @@ class ContextManager:
         settings.update(max_tokens=profile.max_tokens, temperature=profile.temperature)
         private = bool(getattr(request.runtime.context, "private", False))
         authorized = [t for t in request.tools if private or tool_name(t) != "update_profile"]
+        if not email_allowed(request.runtime.context) or not is_mail:
+            authorized = [t for t in authorized if tool_name(t) not in EMAIL]
+        if is_mail:
+            authorized = [t for t in authorized if allowed_in_mail(tool_name(t), {})]
         tools = self.selector.select_tools(text, raw, authorized, self.config.tools_budget,
                                            request.state.get("discovered_tools", []))
         messages = self.history.sanitize_historical_messages(raw)
-        messages = self.history.effective(messages, request.state.get("_summarization_event"))
-        files = request.state.get("files", {})
+        if not is_mail:
+            messages = self.history.effective(messages, request.state.get("_summarization_event"))
+        files = request.state.get("gmail_files" if is_mail else "files", {})
         messages = self.results.process(messages, files)
         if any(isinstance(m, ToolMessage) and '"artifact_id"' in body_text(m.content) for m in messages):
             # Recovery must be immediately usable, without a discovery round.
@@ -110,12 +120,19 @@ class ContextManager:
         # Finalization above uses only existing findings. For ordinary rounds add
         # the check before estimation, compaction and serialized preflight.
         system = request.system_message
+        if is_mail:
+            system = append_to_system_message(system, self.email_skill) if system else SystemMessage(content=self.email_skill)
+            if not email_allowed(request.runtime.context):
+                system = append_to_system_message(system, "Gmail is unavailable here. Ask for a private chat.")
+            elif not any(tool_name(t) in EMAIL for t in tools):
+                tools.extend(t for t in authorized if tool_name(t) in EMAIL)
         if raw and raw[latest].type == "human" and self.selector.needs_verification(raw[latest].text):
             system = append_to_system_message(system, self.verification)
         return request.override(messages=messages, tools=tools, model_settings=settings, system_message=system)
 
     async def build_context(self, request: Any, *, allow_summary: bool = True, force: bool = False) -> tuple[Any, dict, dict]:
         prepared = self.prepare(request)
+        is_mail = split_history(request.messages)[2]
         budget = self.config.prompt_budget(prepared.model_settings["max_tokens"])
         count = await self.counter.count(self.payload(prepared))
         before = count.tokens
@@ -124,7 +141,7 @@ class ContextManager:
         if count.tokens >= budget * self.config.reduce_pressure:
             # Older tool results are lower priority than current task evidence.
             latest = latest_human(prepared.messages)
-            older = self.results.process(prepared.messages[:latest], request.state.get("files", {}), aggregate=1000)
+            older = self.results.process(prepared.messages[:latest], request.state.get("gmail_files" if is_mail else "files", {}), aggregate=1000)
             prepared = prepared.override(messages=[*older, *prepared.messages[latest:]])
             count = await self.counter.count(self.payload(prepared))
             reasons.append("historical_tool_results")
@@ -160,11 +177,12 @@ class ContextManager:
             "tool_result_tokens_estimated": sum(estimate(body_text(m.content)) for m in prepared.messages if isinstance(m, ToolMessage)),
             "registered_tools": len(request.tools) + 1, "selected_tools": len(prepared.tools) + 1,
             "compaction_triggered": event is not None, "history_messages_removed": max(0, len(request.messages) - len(prepared.messages)),
-            "stored_result_artifacts": sum(path.startswith("/large_tool_results/") for path in request.state.get("files", {})),
+            "stored_result_artifacts": sum(path.startswith("/large_tool_results/") for path in
+                                           request.state.get("gmail_files" if is_mail else "files", {})),
             "reductions": reasons,
         }
         update = {"compact_requested": False}
-        if event:
+        if event and not is_mail:
             update["_summarization_event"] = event
         return prepared, update, diag
 
@@ -260,6 +278,10 @@ class ContextMiddleware(AgentMiddleware):
         def discover_tools(query: str, runtime: ToolRuntime[ChatContext]) -> Command:
             """Find additional configured tools by capability or exact name, for the next model round."""
             authorized = [t for t in manager.available_tools if runtime.context.private or tool_name(t) != "update_profile"]
+            if not email_allowed(runtime.context):
+                authorized = [t for t in authorized if tool_name(t) not in EMAIL]
+            if split_history(runtime.state.get("messages", []))[2]:
+                authorized = [t for t in authorized if allowed_in_mail(tool_name(t), {})]
             turn = active_metrics.get()
             if turn and turn.policies["run_code"].exhausted:
                 authorized = [t for t in authorized if tool_name(t) != "run_code"]
@@ -271,13 +293,15 @@ class ContextMiddleware(AgentMiddleware):
         @tool
         def retrieve_tool_result(artifact_id: str, runtime: ToolRuntime[ChatContext], query: str = "", offset: int = 0, limit: int = 30, character_offset: int = 0) -> str:
             """Read a bounded exact excerpt from this chat's saved tool result. Offsets are zero-based."""
-            return dump(manager.results.retrieve_excerpt(runtime.state.get("files", {}), artifact_id, query, offset, limit,
+            key = "gmail_files" if split_history(runtime.state.get("messages", []))[2] else "files"
+            return dump(manager.results.retrieve_excerpt(runtime.state.get(key, {}), artifact_id, query, offset, limit,
                                                          character_offset=character_offset))
 
         @tool
         def search_conversation_history(query: str, runtime: ToolRuntime[ChatContext], limit: int = 5, max_tokens: int = 2000) -> str:
             """Search only this chat's earlier conversation and return bounded excerpts with message IDs."""
-            return dump(manager.history.retrieve_relevant_history(runtime.state, query, limit, max_tokens))
+            return dump(manager.history.retrieve_relevant_history(
+                {"messages": ordinary(runtime.state.get("messages", []))}, query, limit, max_tokens))
 
         @tool
         def compact_conversation(runtime: ToolRuntime[ChatContext]) -> Command:
@@ -294,8 +318,13 @@ class ContextMiddleware(AgentMiddleware):
         return self.before_agent(state, runtime)
 
     def before_model(self, state: dict, runtime: Any) -> dict | None:
-        files = self.manager.results.artifacts(state.get("messages", []), state.get("files", {}))
-        return {"files": files} if files else None
+        regular, mail, is_mail = split_history(state.get("messages", []))
+        key = "gmail_files" if is_mail else "files"
+        existing = state.get(key, {})
+        files = self.manager.results.artifacts(mail if is_mail else regular, existing)
+        if files:
+            return {key: {**existing, **files} if is_mail else files}
+        return None
 
     async def abefore_model(self, state: dict, runtime: Any) -> dict | None:
         return self.before_model(state, runtime)
@@ -320,7 +349,24 @@ class ContextMiddleware(AgentMiddleware):
         result = await rejected_calculation(**call["args"])
         return ToolMessage(name="run_code", tool_call_id=call["id"], content=dump(result), status="error")
 
+    @staticmethod
+    def _email_guard(request):
+        call = request.tool_call
+        name = call["name"]
+        messages = request.runtime.state.get("messages", [])
+        # Only the user's request and earlier rounds establish email intent.
+        if messages and messages[-1].type == "ai":
+            messages = messages[:-1]
+        is_mail = split_history(messages)[2]
+        if ((name in EMAIL and (not is_mail or not email_allowed(request.runtime.context)))
+                or (is_mail and not allowed_in_mail(name, call.get("args", {})))):
+            return ToolMessage(name=name, tool_call_id=call["id"], status="error",
+                               content=dump({"ok": False, "error": "This action is unavailable. Request Gmail in a private chat."}))
+        return None
+
     def wrap_tool_call(self, request: Any, handler: Any) -> Any:
+        if denied := self._email_guard(request):
+            return denied
         from tools.profile import prepare_turn
         from tools.reminders import set_active_chat
         ctx = request.runtime.context
@@ -333,6 +379,8 @@ class ContextMiddleware(AgentMiddleware):
         return handler(self._bounded_call(request))
 
     async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
+        if denied := self._email_guard(request):
+            return denied
         from tools.profile import prepare_turn
         from tools.reminders import set_active_chat
         ctx = request.runtime.context

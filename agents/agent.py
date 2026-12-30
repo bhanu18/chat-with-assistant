@@ -29,6 +29,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.errors import GraphRecursionError
 
 from agents.reply import TelegramReply, render_reply
+from agents.email_context import split_history
 from agents.skills_backend import ReadOnlySkillsBackend
 from agents.context_manager import ContextManager, ContextMiddleware, VERIFICATION_SKILL
 from agents.token_budget import estimate
@@ -36,6 +37,7 @@ from configs.context import ContextConfig
 from configs import GENERATION_TIMEOUT_SEC, MAX_PREDICTION_ROUNDS
 from model import ChatContext
 from model.retries import TurnMetrics, active_metrics
+from model.telegram_quotes import GMAIL_PREFIX
 from tools.clock import today_in
 from tools.memory import PersonalMemoryBackend, memory_namespace
 from tools.profile import (
@@ -316,7 +318,7 @@ class _AssistantSkillsMiddleware(SkillsMiddleware):
         return "SkillsMiddleware"
 
     def _format_skills_list(self, skills):
-        return super()._format_skills_list([s for s in skills if s["name"] != VERIFICATION_SKILL])
+        return super()._format_skills_list([s for s in skills if s["name"] not in {VERIFICATION_SKILL, "email"}])
 
 
 class _FreshMemoryMiddleware(MemoryMiddleware):
@@ -568,4 +570,7 @@ async def complete_chat(
     finally:
         active_metrics.reset(token)
         logger.info("%s", json.dumps(turn.report()))
-    return _final_text(result)
+    answer = _final_text(result)
+    if split_history(result.get("messages", []))[2]:
+        return GMAIL_PREFIX + answer
+    return answer

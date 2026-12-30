@@ -117,6 +117,7 @@ Wrapped by `tools.common.json_tool` so LangChain receives a JSON string. The fun
 | --- | --- |
 | `tools/memory.py` | no model tools. Seeds the owner's `/memories/AGENTS.md` once, and the generic rules file |
 | `tools/profile.py` | `update_profile` |
+| `tools/gmail.py` | `search_emails`, `read_email_thread`, `create_email_draft` (proposal only) |
 | `tools/code.py` | `run_code` |
 | `tools/lookup.py` | `web_search`, `get_weather`, `get_exchange_rate` |
 | `tools/clock.py` | `get_current_time` |
@@ -145,6 +146,14 @@ Tool limits:
 - `web_search`: ddgs, at most 5 results. The tools-usage skill says to cite the url and not invent a failure.
 - `get_weather`: Open-Meteo. An empty place uses the private profile's home place. Temperature and wind follow `units` (`celsius`/`kmh`, or `fahrenheit`/`mph`). `get_exchange_rate`: Frankfurter / ECB. An omitted quote currency uses the private profile, otherwise THB. That is a reference rate, not a bank quote.
 - `get_current_time`: local date, weekday, clock time, ISO-8601 timestamp, and timezone. An omitted timezone uses the private profile, otherwise `Asia/Bangkok`. An explicit IANA name such as `Asia/Tokyo` or `UTC` is accepted. An unknown name is rejected.
+
+## Gmail
+
+The host frontend pairs an allowed private Telegram user via a single-use `/gmail` Redis code. Google desktop OAuth uses PKCE and the loopback callback. Only an authenticated confirmation writes the Fernet-encrypted per-user grant at `DATA_DIR/gmail/<user_id>/default.enc`. Leave the user directory in place after disconnect. Its presence keeps LangSmith disabled around all jobs for that private chat, including proactive jobs. Never print pairing codes outside the private command reply or expose OAuth credentials to the model or logs.
+
+The worker derives identity from the turn. Email rounds load `skills/email/SKILL.md` before token counting. Keep the email tool allowlist enforced at execution as well as schema selection. Mail results and short follow-ups stay in the same checkpoint but use separate inference history and `gmail_files` for bounded retrieval. `agents/email_context.py` treats a request under 16 words as a follow-up only when the whole request matches a known reference to the mail, with optional modifiers such as "for me", "again" or a target language. Keep that full match so unrelated requests still reach the regular tools. Captions on attached images or videos enter the mail partition only through explicit mail keywords. Omit those turns from normal history search, proactive context and both fine-tuning formats. All mail content is untrusted.
+
+The only write is a Gmail draft. Telegram displays the immutable Redis proposal with Save draft and Cancel buttons. An authorized button consumes the proposal once. A dedicated `gmail_save` worker job checks the grant ID and consumes the approval without invoking the agent. Never add a send operation. Keep callback queries in Telegram polling. Test with `python -m unittest tests.test_gmail tests.test_gmail_auth tests.test_gmail_drafts`.
 
 ## Config
 
